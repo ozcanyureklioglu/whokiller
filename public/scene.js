@@ -404,6 +404,14 @@ class Avatar {
     this.eyeMark.visible = false;
     g.add(this.eyeMark);
 
+    // "Savunmasız" işareti (yalnızca katilin ekranında): kırmızı nişan, göz işaretinin üstünde
+    this.vulnMark = new T.Sprite(S.mat.vulnMark);
+    this.vulnMark.scale.set(0.26, 0.26, 1);
+    this.vulnMark.position.set(0, 2.16, 0.03);
+    this.vulnMark.layers.set(LAYER_HUD);
+    this.vulnMark.visible = false;
+    g.add(this.vulnMark);
+
     // Animasyon durumu
     this.tgtYaw = this.curYaw = this.fwdYaw;
     this.tgtPitch = this.curPitch = -0.12;
@@ -471,6 +479,7 @@ class Avatar {
     this.alive = false;
     this.sig = null;
     this.eyeMark.visible = false;
+    this.vulnMark.visible = false;
     const gray = new this.T.Color(0x7d828c);
     for (const m of [this.shirt, this.lidMat]) m.color.lerp(gray, 0.62);
     tintGeometry(this.bodyGeo, gray, 0.62);
@@ -788,6 +797,20 @@ export class World {
     eg.beginPath(); eg.arc(64, 32, 10, 0, TAU); eg.fill();
     const eyeTex = new T.CanvasTexture(ec);
     eyeTex.colorSpace = T.SRGBColorSpace;
+    // "Savunmasız" işareti: koyu daire üstünde kırmızı nişangâh
+    const vc = document.createElement('canvas');
+    vc.width = vc.height = 96;
+    const vg = vc.getContext('2d');
+    vg.fillStyle = 'rgba(10,12,18,.8)';
+    vg.beginPath(); vg.arc(48, 48, 44, 0, TAU); vg.fill();
+    vg.strokeStyle = '#ff5d5d'; vg.lineWidth = 6;
+    vg.beginPath(); vg.arc(48, 48, 26, 0, TAU); vg.stroke();
+    vg.beginPath(); vg.moveTo(48, 8); vg.lineTo(48, 30); vg.moveTo(48, 66); vg.lineTo(48, 88);
+    vg.moveTo(8, 48); vg.lineTo(30, 48); vg.moveTo(66, 48); vg.lineTo(88, 48); vg.stroke();
+    vg.fillStyle = '#ff5d5d';
+    vg.beginPath(); vg.arc(48, 48, 6, 0, TAU); vg.fill();
+    const vulnTex = new T.CanvasTexture(vc);
+    vulnTex.colorSpace = T.SRGBColorSpace;
 
     this.shared = {
       geo: {
@@ -804,6 +827,7 @@ export class World {
         dark: keep(this.mat({ color: 0x141414, roughness: 0.4, metalness: 0.02 })),
         tongue: keep(this.mat({ color: 0xe86a7a, roughness: 0.5, metalness: 0.02 })),
         eyeMark: keep(new T.SpriteMaterial({ map: eyeTex, transparent: true, depthWrite: false })),
+        vulnMark: keep(new T.SpriteMaterial({ map: vulnTex, transparent: true, depthWrite: false })),
       },
     };
   }
@@ -1192,6 +1216,14 @@ export class World {
   /** Oyun kuralına göre bana bakanlar (ids: Set): kafaları ekranımda tam bana döner. */
   setFacing(ids) {
     for (const a of this.avatars.values()) a.faceViewer = a.alive && !a.isYou && ids.has(a.id);
+  }
+
+  /** Katilin ekranı: savunmasız vatandaşların başında kırmızı nişan (ids: Set). */
+  setVulnerable(ids) {
+    for (const a of this.avatars.values()) {
+      const on = a.alive && !a.isYou && ids.has(a.id);
+      if (a.vulnMark.visible !== on) a.vulnMark.visible = on;
+    }
   }
 
   /** Şu an bana bakanların başında göz işareti yanar (ids: Set). */

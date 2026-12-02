@@ -56,6 +56,7 @@ const S = {
 };
 const view = { yaw: 0, pitch: 0, fwd: 0, fov: 70, fovTarget: 70 };
 const keys = new Set();
+const NO_IDS = new Set();
 window.__wk = { S, view }; // geliştirici/hata ayıklama için
 
 // ---------------------------------------------------------------------------
@@ -191,6 +192,7 @@ function handle(m) {
     case 'start': onStart(m); break;
     case 'phase': onPhase(m); break;
     case 'countdown': onCountdown(m); break;
+    case 'vuln': onVuln(m); break;
     case 'g': onGaze(m); break;
     case 'signal': S.world?.playSignal(m.from, m.kind, m.dur, m.side); break;
     case 'ack': onAck(m); break;
@@ -456,10 +458,13 @@ function onStart(m) {
     focusDeg: m.focusDeg ?? (m.role === 'police' ? 6 : 13),
     witnessDeg: m.witnessDeg ?? 28,
     timeLimit: m.timeLimit ?? 300, // katilin süresi (sn)
+    vuln: new Set(), // savunmasız vatandaşlar (yalnızca katil bilir; sunucunun "vuln" mesajı)
+    selfVuln: false, // ben savunmasız mıyım (vatandaş)
     endAt: 0, // son dakika geri sayımının bittiği an (sunucu "countdown" gönderince kurulur)
   });
   S.gaze.clear();
   el.timer.classList.add('hidden');
+  document.body.classList.remove('vuln');
   const me = g.byId.get(m.you);
   // Ekrandaki düzen: yuvarlak masa — herkes çemberde, masanın ortasına dönük; yan komşularım uzakta oturur
   // (bkz. layout.js). Kurallar sunucudaki yuvarlak düzende; bakışlar iki düzen arasında eşlenir.
@@ -586,15 +591,36 @@ function onDied(m) {
   if (m.killersLeft !== undefined) g.killersLeft = m.killersLeft;
   S.world?.kill(m.id);
   if (!caught) addFeed(t('feed.died', { name: nameOf(m.id) }), 'bad');
+  g.vuln.delete(m.id);
   if (m.id === g.you) {
     g.dead = true;
     g.noticed = null;
+    setSelfVuln(false);
     el.noticed.classList.remove('on');
     document.body.classList.add('spectator');
-    toast(t(caught ? 'toast.caught' : 'toast.dead'));
+    toast(t(caught ? 'toast.caught' : m.reason === 'ambush' ? 'toast.ambushed' : 'toast.dead'));
     renderRoleBadge();
   }
   renderStatus();
+}
+
+/**
+ * Bakma kuralı (sunucu): son 10 sn'de en az 2 sn birinin yüzüne bakmayan vatandaş savunmasız kalır.
+ * Benim için geldiyse ekranda uyarı; başkası içinse (yalnızca katile gelir) başında kırmızı nişan.
+ */
+function onVuln(m) {
+  const g = S.game;
+  if (!g) return;
+  if (m.id === g.you) return setSelfVuln(!!m.on);
+  if (m.on) g.vuln.add(m.id); else g.vuln.delete(m.id);
+}
+
+function setSelfVuln(on) {
+  const g = S.game;
+  const show = !!on && !!g && !g.dead && !g.over;
+  if (g) g.selfVuln = !!on;
+  if (show && !document.body.classList.contains('vuln') && navigator.vibrate) navigator.vibrate([90, 60, 90]);
+  document.body.classList.toggle('vuln', show);
 }
 
 function onAccused(m) {
@@ -624,6 +650,7 @@ function onOver(m) {
   g.noticed = null;
   g.cardUntil = 0;
   g.endAt = 0;
+  setSelfVuln(false);
   el.timer.classList.add('hidden');
   el.noticed.classList.remove('on');
   el.revealCard.classList.add('hidden');
@@ -703,6 +730,7 @@ function onRole(m) {
   g.focusDeg = m.focusDeg ?? g.focusDeg;
   g.cooldownUntil = m.cooldown ? now + m.cooldown * 1000 : 0;
   g.noticed = null;
+  setSelfVuln(false); // bakma kuralı yalnızca vatandaşlar için
   el.noticed.classList.remove('on');
   S.roleHidden = false;
   // Rol kartı birkaç saniye: kim çıktı, yeni rolün ne.
@@ -806,7 +834,7 @@ function resetToHome() {
   el.joy.classList.remove('on');
   S.game = null; S.code = null; S.hostId = null; S.roomEndAt = 0; S.players = [];
   el.revealCard.classList.add('hidden'); // rol kartı açıkken bağlantı koparsa ana menüyü kapatmasın
-  document.body.classList.remove('spectator');
+  document.body.classList.remove('spectator', 'vuln');
   exitLock();
   S.world?.setDemo(true);
   showScreen('home');
@@ -1203,6 +1231,8 @@ function updateFocus() {
   const watchers = new Set();
   if (gazeInfo) for (const id of facing) if (!g.team.has(id)) watchers.add(id);
   S.world?.setWatchers(watchers);
+  // Katil: savunmasız vatandaşların başında kırmızı nişan (göz göze gelmeden vurulabilirler)
+  S.world?.setVulnerable(active && g.role === 'killer' ? g.vuln : NO_IDS);
   g.contact = !!focus && gazeInfo && watchers.has(focus);
   setText(el.stWatch, gazeInfo ? t('st.watch', { n: watchers.size }) : '');
   setClass(el.stWatch, g.role === 'killer' && watchers.size > 1 ? 'warn' : '');
@@ -1242,10 +1272,12 @@ function updateFocusOverlay() {
     const mate = g.team.has(g.focus);
     let label = name;
     if (mate) label = t('focus.mate', { name });
+    else if (g.role === 'killer' && g.vuln.has(g.focus)) label = t('focus.vuln', { name });
     else if (g.role === 'killer') label = t(g.contact ? 'focus.contact' : 'focus.away', { name });
     else if (g.role === 'citizen' && g.contact) label = t('focus.looking', { name });
     setText(el.focusLabel, label);
-    setClass(fr, `on ${g.role}${g.contact ? ' contact' : ''}${mate ? ' mate' : ''}`);
+    const vuln = g.role === 'killer' && !mate && g.vuln.has(g.focus);
+    setClass(fr, `on ${g.role}${g.contact ? ' contact' : ''}${mate ? ' mate' : ''}${vuln ? ' vuln' : ''}`);
   }
 
   // Polisin yakın planı

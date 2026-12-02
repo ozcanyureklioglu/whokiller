@@ -75,6 +75,8 @@ export const DEFAULTS = {
   policeLives: 2,          // her polisin ayrı yanlış suçlama hakkı
   accuseCooldown: 2,       // polis iki suçlama arasında bekler (sn)
   spectatorsSeeRoles: true, // ölenler herkesin rolünü görür
+  lookWindowSec: 10,       // bakma kuralı: vatandaş son bu kadar saniyede...
+  lookNeedSec: 2,          // ...toplam en az bu kadar saniye birinin yüzüne bakmazsa savunmasız kalır (yalnızca katil görür)
   killerTimeLimit: 300,     // katilin süresi (sn, rol kartı kapandıktan sonra): dolarsa katil(ler) kaybeder
   countdownSeconds: 60,    // sürenin son bu kadar saniyesinde herkese geri sayım gösterilir (5 dk'da 4. dakikadan sonra)
   signal: 'wink',

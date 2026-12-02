@@ -563,3 +563,69 @@ test('tüm botlu oyun bitiyor (zamanaşımı yok)', () => {
     assert.equal(g.phase, 'over', `seed ${seed} bitmedi`);
   }
 });
+
+test('göz kırpmayı yalnızca hedef ve o an katile bakan polis görür; katile bakan diğer vatandaşlar görmez', () => {
+  const { g, events } = make();
+  setRoles(g, 'h1', 'h2');
+  advance(g, 0.5);
+  lookAt(g, 'h1', 'h3'); // katil h3'e
+  lookAt(g, 'h3', 'h1'); // hedef katile bakıyor
+  lookAt(g, 'h4', 'h1'); // başka bir vatandaş da katile bakıyor
+  lookAt(g, 'h2', 'h1'); // polis katile bakıyor
+  lookAway(g, 'h5', 'h1');
+  assert.equal(g.wink('h1', 'h3').ok, true);
+  assert.deepEqual(find(events, 'signal')[0].to.sort(), ['h2', 'h3'], 'h4 görmemeli');
+  assert.equal(find(events, 'noticed')[0].to[0], 'h3');
+});
+
+/** h3 hiç kimseye bakmaz, diğer vatandaşlar birbirine bakar; oyun başlar. */
+function vulnSetup() {
+  const { g, events } = make();
+  setRoles(g, 'h1', 'h2');
+  while (g.phase === 'reveal') g.update(0.1);
+  lookAt(g, 'h4', 'h5');
+  lookAt(g, 'h5', 'h4');
+  lookAway(g, 'h3', 'h1');
+  return { g, events };
+}
+
+test('bakma kuralı: 10 sn içinde 2 sn kimseye bakmayan vatandaş savunmasız olur; yalnızca kendisi ve katil bilir', () => {
+  const { g, events } = vulnSetup();
+  advance(g, 9);
+  assert.equal(find(events, 'vuln').length, 0, 'oyunun ilk 10 sn içinde kimse savunmasız olmaz');
+  advance(g, 1.5);
+  const v = find(events, 'vuln');
+  assert.equal(v.length, 1);
+  assert.deepEqual(v[0].m, { t: 'vuln', id: 'h3', on: true });
+  assert.deepEqual(v[0].to.sort(), ['h1', 'h3'], 'polis ve diğer vatandaşlar bilmez');
+  assert.equal(g.byId.get('h4').vulnerable, false, 'birine bakan savunmasız olmaz');
+  assert.equal(g.byId.get('h2').vulnerable, false, 'kural polis için değil');
+});
+
+test('savunmasız vatandaşı katil göz göze gelmeden vurur; savunmasız olmayanı vuramaz', () => {
+  const { g, events } = vulnSetup();
+  advance(g, 10.5);
+  assert.equal(g.byId.get('h3').vulnerable, true);
+  // h4 savunmasız değil ve katile bakmıyor: işaret onu öldürmez
+  lookAt(g, 'h1', 'h4');
+  assert.equal(g.wink('h1', 'h4').ambush, false);
+  assert.equal(find(events, 'noticed').length, 0);
+  advance(g, g.cfg.winkCooldown + 0.2);
+  // h3 savunmasız ve katile bakmıyor: yine de ölür
+  lookAt(g, 'h1', 'h3');
+  assert.equal(g.wink('h1', 'h3').ambush, true);
+  assert.equal(g.byId.get('h3').alive, false);
+  assert.equal(find(events, 'died').at(-1).m.reason, 'ambush');
+});
+
+test('savunmasız vatandaş 2 sn birinin yüzüne bakınca kurtulur', () => {
+  const { g, events } = vulnSetup();
+  advance(g, 10.5);
+  assert.equal(g.byId.get('h3').vulnerable, true);
+  lookAt(g, 'h3', 'h4');
+  advance(g, 1.5);
+  assert.equal(g.byId.get('h3').vulnerable, true, '2 sn dolmadan kurtulmaz');
+  advance(g, 1);
+  assert.equal(g.byId.get('h3').vulnerable, false);
+  assert.deepEqual(find(events, 'vuln').at(-1).m, { t: 'vuln', id: 'h3', on: false });
+});

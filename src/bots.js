@@ -104,7 +104,8 @@ export class Bot {
     const p = this.p;
     if (this.aim) {
       const t = g.byId.get(this.aim.id);
-      const lostEyeContact = t && g.angleFromGaze(t, p) > g.cfg.witnessAngleDeg * DEG * 0.8;
+      // Savunmasız hedefte göz teması gerekmez.
+      const lostEyeContact = t && !t.vulnerable && g.angleFromGaze(t, p) > g.cfg.witnessAngleDeg * DEG * 0.8;
       if (!t || !t.alive || lostEyeContact || g.time - this.aim.since > 2.2) {
         this.aim = null;
       } else {
@@ -138,8 +139,9 @@ export class Bot {
     this.nextDecision = g.time + this.rnd(0.35, 0.8);
     // Takım arkadaşları ne hedef ne de tanık riski sayılır.
     const others = this.strangers();
-    // Şu an gözünün içine bakanlar adaydır (bakmayan işareti fark edemez).
-    const looking = others.filter((q) => g.angleFromGaze(q, p) <= wr * 0.6);
+    // Şu an gözünün içine bakanlar adaydır (bakmayan işareti fark edemez); savunmasız vatandaşlar da
+    // (katil onları görür, bakmasalar da vurulabilirler).
+    const looking = others.filter((q) => g.angleFromGaze(q, p) <= wr * 0.6 || (q.vulnerable && q.role === 'citizen'));
     if (!looking.length) return;
     let best = null;
     let bestScore = 99;

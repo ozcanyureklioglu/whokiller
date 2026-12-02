@@ -60,6 +60,8 @@ export class Game {
         accuseUntil: 0,
         pending: null,
         lives: roles[i] === 'police' ? this.cfg.policeLives : 0,
+        looks: [],          // bakma kuralı: [zaman, süre] — birinin yüzüne baktığı anlar (son lookWindowSec)
+        vulnerable: false,  // savunmasız: katil göz göze gelmeden de vurabilir (yalnızca kendisi ve katil bilir)
         brain: null,
       };
     });
@@ -117,6 +119,7 @@ export class Game {
     }
     if (this.phase === 'playing') {
       this.trackLooks();
+      this.checkAttention(dt);
       for (const p of this.players) if (p.brain && p.alive) p.brain.think(dt);
     }
     if (this.sched.length) {
@@ -172,6 +175,41 @@ export class Game {
     }
   }
 
+  /** p şu an birinin yüzüne bakıyor mu? (istemcinin odak kuralıyla aynı: yakındakinin kafası daha büyük) */
+  lookingAtSomeone(p) {
+    for (const q of this.players) {
+      if (q === p || !q.alive) continue;
+      const dist = Math.hypot(q.pos[0] - p.pos[0], q.pos[2] - p.pos[2]);
+      const cone = Math.max(this.cfg.focusDeg * DEG, Math.asin(Math.min(1, 0.26 / dist)) + 0.03);
+      if (this.angleFromGaze(p, q) <= cone) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Bakma kuralı: vatandaş son lookWindowSec saniyede toplam en az lookNeedSec saniye birinin yüzüne
+   * bakmadıysa savunmasız kalır; yeniden yeterince bakınca kurtulur. Oyunun ilk penceresinde kimse savunmasız
+   * olmaz. Değişiklik yalnızca o vatandaşa ve canlı katillere bildirilir.
+   */
+  checkAttention(dt) {
+    const win = this.cfg.lookWindowSec;
+    for (const p of this.players) {
+      if (!p.alive || p.role !== 'citizen') continue;
+      if (this.lookingAtSomeone(p)) p.looks.push([this.time, dt]);
+      while (p.looks.length && p.looks[0][0] < this.time - win) p.looks.shift();
+      if (this.time - this.playStart < win) continue;
+      const seen = p.looks.reduce((s, [, d]) => s + d, 0);
+      this.setVulnerable(p, seen < this.cfg.lookNeedSec - 1e-6);
+    }
+  }
+
+  setVulnerable(p, on) {
+    if (p.vulnerable === on) return;
+    p.vulnerable = on;
+    const to = this.players.filter((q) => !q.bot && (q === p || (q.alive && q.role === 'killer'))).map((q) => q.id);
+    if (to.length) this.emit({ t: 'vuln', id: p.id, on }, to);
+  }
+
   setGaze(id, yaw, pitch) {
     const p = this.byId.get(id);
     if (!p || p.bot) return;
@@ -201,9 +239,13 @@ export class Game {
     }
     p.cooldownUntil = this.time + this.cfg.winkCooldown;
 
-    // İşareti yalnızca o anda katile bakanlar (ve ölü seyirciler) görür.
+    // Savunmasız vatandaş: göz göze gelmeden vurulur (fark etmesi gerekmez).
+    const ambush = tgt.role === 'citizen' && tgt.vulnerable && !tgt.pending;
+    // İşareti kimler görür: o anda katile bakanlardan yalnızca hedef ve polisler (+ ölü seyirciler).
+    // Katile bakan diğer vatandaşlar görmez: göz kırpma yalnızca bakıştığı kişiye yöneliktir.
     const witnesses = this.players.filter(
-      (q) => q !== p && q.alive && this.angleFromGaze(q, p) <= this.cfg.witnessAngleDeg * DEG,
+      (q) => q !== p && q.alive && this.angleFromGaze(q, p) <= this.cfg.witnessAngleDeg * DEG
+        && (q === tgt || q.role === 'police'),
     );
     const spectators = this.players.filter((q) => !q.alive);
     const to = [...witnesses, ...spectators].filter((q) => !q.bot).map((q) => q.id);
@@ -224,9 +266,14 @@ export class Game {
     if (witnesses.some((q) => q.role === 'police')) st.policeSaw = (st.policeSaw || 0) + 1;
     if (tgt.role === 'police') st.policeTarget = (st.policeTarget || 0) + 1;
     if (witnesses.length === 1) st.soloWitness = (st.soloWitness || 0) + 1;
-    if (witnesses.includes(tgt) && tgt.role === 'citizen' && !tgt.pending) this.markNoticed(tgt);
     for (const q of witnesses) if (q.brain) q.brain.onSignalSeen(p);
-    return { ok: true };
+    if (ambush) {
+      st.ambush = (st.ambush || 0) + 1;
+      this.kill(tgt, 'ambush');
+    } else if (witnesses.includes(tgt) && tgt.role === 'citizen' && !tgt.pending) {
+      this.markNoticed(tgt);
+    }
+    return { ok: true, ambush };
   }
 
   markNoticed(tgt) {
@@ -249,11 +296,15 @@ export class Game {
     return { ok: true };
   }
 
-  /** Oyundan çıkarır. reason: 'noticed' | 'timeout' (vatandaş öldü) ya da 'caught' (katil yakalandı). */
+  /**
+   * Oyundan çıkarır. reason: 'noticed' | 'timeout' | 'ambush' (vatandaş öldü; ambush: savunmasızken vuruldu)
+   * ya da 'caught' (katil yakalandı).
+   */
   kill(p, reason) {
     if (!p.alive || this.phase === 'over') return;
     p.alive = false;
     p.pending = null;
+    p.vulnerable = false;
     const left = this.players.filter((q) => q.alive && q.role === 'citizen').length;
     const killersLeft = this.players.filter((q) => q.alive && q.role === 'killer').length;
     this.emit({ t: 'died', id: p.id, left, killersLeft, reason }, null);
@@ -348,6 +399,7 @@ export class Game {
 
   /** Rolü devreder. Polis hakkını da devralır; katil ilk işaretinden önce birkaç saniye etrafa bakabilir. */
   transferRole(from, heir) {
+    this.setVulnerable(heir, false); // bakma kuralı yalnızca vatandaşlar için
     heir.role = from.role;
     heir.pending = null;
     if (heir.role === 'police') {
@@ -371,6 +423,10 @@ export class Game {
         focusDeg: heir.role === 'police' ? this.cfg.policeFocusDeg : this.cfg.focusDeg,
         team,
       }, [heir.id]);
+      // Yeni katil, şu an savunmasız olan vatandaşları görür.
+      if (heir.role === 'killer') {
+        for (const q of this.players) if (q.alive && q.vulnerable) this.emit({ t: 'vuln', id: q.id, on: true }, [heir.id]);
+      }
     }
     // Aynı roldeki diğerleri (ör. hakkı bitmiş polis) yeni takım arkadaşını öğrenir.
     const mates = team.map((id) => this.byId.get(id)).filter((q) => !q.bot);
