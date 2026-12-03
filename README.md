@@ -63,7 +63,7 @@ Neden çember: herkes karşıda tek sıra halinde otururken iki kişi birbirine 
 
 Karakter yana bakarken **omuzları da döner**: dönüşün ~1/3'ü gövdeye geçer, boyun gövdeye göre en fazla ~55° bükülür (gövde Y ekseninde neredeyse simetrik; gölge haritası yenilenmez).
 
-Oyun karşıdakinin yüzüne değil, **masanın üstüne** bakarak başlar (~15° aşağı); bu açıda kimse odakta olmaz.
+**Görüş dar tutulur:** en geniş görünümde ekrana aynı anda en fazla **2 kişi** sığar (`public/layout.js` → `maxViewFov`; oyuncu sayısı ve ekran oranına göre, 16:9 ekranda yatayda 4 kişide ~78°, 6 kişide ~41°, 10 kişide ~22°). Tekerlek / iki parmak yalnızca bundan daha yakına gider. Diğerlerini görmek için dönmek gerekir. Oyun neredeyse düz karşıya bakarak başlar.
 
 Sunucu kuralları değişmedi: oyun sunucuda yuvarlak masada (kanonik düzen) hesaplanır. İstemci bakışları iki düzen arasında **koltuk koltuk** eşler (`public/layout.js`): kanonik düzende X'in yüzüne bakan, ekrandaki masada da X'in yüzüne bakar; iki komşunun arasına bakıyorsa burada da oraya. Senin bakışın sunucuya kanonik açıyla gider, diğerlerininki ekranındaki düzene çevrilir. Böylece her karakter diğerlerine ekrandaki masada oturdukları yerlere göre bakar.
 
@@ -89,7 +89,7 @@ Açılar `src/config.js` içinde: `focusDeg`, `policeFocusDeg`, `witnessAngleDeg
 | **Esc** / sağ üstteki ❚❚ düğmesi | Menü: **Devam et** / **Oyundan çık**. Tek kişilik oyunda (botlara karşı) oyun gerçekten durur, botlar da bekler; çok oyunculu oyunda menü açılır ama oyun diğerleri için sürer |
 | WASD / oklar | Klavyeyle bak |
 | Tekerlek, `+`/`-`, iki parmakla sıkıştır | Yakınlaştır (göz kırpmayı yakından görmek için) |
-| **Boşluk** / tıkla / alttaki düğme | Eylem: katil işaret yapar, polis suçlar, vatandaş "Ben öldüm" der |
+| **Boşluk** / **sol tık** / alttaki düğme | Eylem: katil işaret yapar, polis suçlar, vatandaş "Ben öldüm" der |
 | `R` | Rolünü ekranda gizle/göster (omuz üstünden bakanlara karşı) |
 | Telefon | Parmakla kaydırarak bak (parmak durunca görüş durur), alttaki düğmeyle eylem. Ekrana dokununca ortanın biraz altında bir **joystick** belirir: üstünden sürükleyince topuz parmağı izler ve görüş o yöne, ne kadar itildiyse o hızda sürekli döner (yumuşakça hızlanır, ortaya yakın itmek ince ayar içindir); bırakınca hemen durur (2B oyunlardaki yön çubuğu gibi). Birkaç saniye dokunulmazsa kaybolur. Hız ayarları `public/main.js` içindeki `JOY_SPEED` ve `TOUCH_LOOK` sabitlerinde |
 

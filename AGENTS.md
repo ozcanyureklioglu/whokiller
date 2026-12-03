@@ -126,6 +126,8 @@ Yeni bir mesajı herkese yayınlamadan önce hile/sızıntı açısından düş�
   komşuları uzakta (`RING.nearMin` 2,8 m, ±46–52°).
 - Bakışlar iki düzen arasında koltuk koltuk eşlenir (`GazeMap.toView` / `toCanon`): sunucuya kanonik açı gider.
   Bu eşlemeyi bozacak bir düzen değişikliğinde `test/game.test.js` içindeki masa testi yakalar.
+- En geniş görüş ekrana en fazla 2 kişi sığacak kadardır (`maxViewFov`; testle korunur). Yakınlaştırma sınırları
+  `view.min` / `view.max` (`setZoom` kullan). Katil / polis eylemi Boşluk, düğme ve sol tık (kilitsiz fareyle de).
 - Göz kırpma her izleyicinin ekranında ona yakın gözle oynatılır (profilden de görünsün; `Avatar.update`).
 
 ## 8. Değişiklik yaparken kurallar

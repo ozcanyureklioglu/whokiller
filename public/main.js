@@ -1,7 +1,7 @@
 // main.js — ağ, arayüz, girdi (fare / dokunmatik / klavye) ve oyun döngüsü.
 import { loadThree, World } from './scene.js';
 import { t, LANGS, detectLang, getLang, setLang, applyStatic } from './i18n.js';
-import { tableLayout, GazeMap } from './layout.js';
+import { tableLayout, GazeMap, maxViewFov } from './layout.js';
 
 const $ = (s) => document.querySelector(s);
 const TAU = Math.PI * 2;
@@ -54,7 +54,8 @@ const S = {
   menu: false, menuAt: 0, unlocking: false, solo: false,
   gaze: new Map(), // id -> [yaw, pitch]: sunucunun yayınladığı son bakışlar
 };
-const view = { yaw: 0, pitch: 0, fwd: 0, fov: 70, fovTarget: 70 };
+// fov: dikey görüş açısı (°); min/max: yakınlaştırma sınırları (bkz. updateFovLimits)
+const view = { yaw: 0, pitch: 0, fwd: 0, fov: 70, fovTarget: 70, min: 16, max: 70 };
 const keys = new Set();
 const NO_IDS = new Set();
 window.__wk = { S, view }; // geliştirici/hata ayıklama için
@@ -478,11 +479,12 @@ function onStart(m) {
     me: L.pos[me.seat],
   };
   view.fwd = Math.atan2(-g.view.me[2], -g.view.me[0]); // masanın merkezine (karşıya) doğru
-  // Oyun karşıdakinin yüzüne değil, masanın üstüne bakarak başlar (~15° aşağı). Herkesin başı göz hizasında
-  // olduğundan bu açıda kimse odak konisine (en fazla 13°) girmez; masadakiler ekranın üst yarısında görünür.
+  // Görüş dar olduğundan oyun neredeyse düz karşıya bakarak başlar: yüzler ekranın ortasında, isimler üstte
+  // görünür (aşağı bakışla başlasa ekranda yalnızca masa kalırdı).
   view.yaw = view.fwd;
-  view.pitch = -0.27;
-  view.fov = view.fovTarget = 70;
+  updateFovLimits();
+  view.pitch = -0.02;
+  view.fov = view.fovTarget = view.max; // en geniş görüşle başlar
   S.roleHidden = false;
   closeMenu(false);
   document.body.classList.remove('spectator');
@@ -872,6 +874,24 @@ function look(dx, dy, scale = 0.0024) {
   clampView();
 }
 
+/** Yakınlaştırma hedefini sınırlar içinde ayarlar. */
+function setZoom(fov) {
+  view.fovTarget = clamp(fov, view.min, view.max);
+}
+
+/**
+ * En geniş görüş, ekrana aynı anda en fazla 2 kişi sığacak kadardır (oyuncu sayısına ve ekran oranına göre).
+ * Ekran döndürülünce / boyutu değişince yeniden hesaplanır; en geniş görüşteyken en geniş kalır.
+ */
+function updateFovLimits() {
+  if (!S.game) return;
+  const wide = view.fovTarget >= view.max - 0.01;
+  view.max = maxViewFov(S.game.seats.length, innerWidth / innerHeight);
+  view.min = Math.min(16, view.max * 0.6);
+  setZoom(wide ? view.max : view.fovTarget);
+}
+window.addEventListener('resize', updateFovLimits);
+
 function doAction() {
   const g = S.game;
   if (!g || g.over || !g.playing || g.dead || S.menu) return;
@@ -912,8 +932,11 @@ document.addEventListener('pointerlockchange', () => {
 let dragging = false;
 el.canvas.addEventListener('mousedown', (e) => {
   if (!canPlay() || e.button !== 0 || touchDevice) return;
-  if (S.locked) doAction();
-  else { dragging = true; tryLock(); }
+  if (S.locked) return doAction();
+  dragging = true;
+  tryLock();
+  // Fare kilitli değilken de sol tık eylemdir (katil işaret yapar, polis suçlar): nişangâhta biri varsa.
+  if ((S.game.role === 'killer' || S.game.role === 'police') && S.game.target) doAction();
 });
 window.addEventListener('mouseup', () => { dragging = false; });
 window.addEventListener('mousemove', (e) => {
@@ -925,7 +948,7 @@ window.addEventListener('mousemove', (e) => {
 });
 window.addEventListener('wheel', (e) => {
   if (!canPlay()) return;
-  view.fovTarget = clamp(view.fovTarget * (1 + e.deltaY * 0.0012), 16, 75);
+  setZoom(view.fovTarget * (1 + e.deltaY * 0.0012));
 }, { passive: true });
 
 // Dokunmatik: tek parmak kaydırarak bakış, iki parmak yakınlaştırma, ve joystick.
@@ -1034,7 +1057,7 @@ el.canvas.addEventListener('touchmove', (e) => {
     touchPrev = [touch.clientX, touch.clientY];
   } else if (e.touches.length === 2) {
     const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
-    if (pinchPrev) view.fovTarget = clamp(view.fovTarget * (pinchPrev / d), 16, 75);
+    if (pinchPrev) setZoom(view.fovTarget * (pinchPrev / d));
     pinchPrev = d;
   }
 }, { passive: false });
@@ -1147,8 +1170,8 @@ window.addEventListener('keydown', (e) => {
   if (!canPlay()) return;
   if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) doAction(); return; }
   if (e.code === 'KeyR' && !e.repeat) { S.roleHidden = !S.roleHidden; renderRoleBadge(); return; }
-  if (e.code === 'Equal' || e.code === 'NumpadAdd') view.fovTarget = clamp(view.fovTarget * 0.85, 16, 75);
-  if (e.code === 'Minus' || e.code === 'NumpadSubtract') view.fovTarget = clamp(view.fovTarget / 0.85, 16, 75);
+  if (e.code === 'Equal' || e.code === 'NumpadAdd') setZoom(view.fovTarget * 0.85);
+  if (e.code === 'Minus' || e.code === 'NumpadSubtract') setZoom(view.fovTarget / 0.85);
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));

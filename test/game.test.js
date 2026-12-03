@@ -629,3 +629,27 @@ test('savunmasız vatandaş 2 sn birinin yüzüne bakınca kurtulur', () => {
   assert.equal(g.byId.get('h3').vulnerable, false);
   assert.deepEqual(find(events, 'vuln').at(-1).m, { t: 'vuln', id: 'h3', on: false });
 });
+
+test('en geniş görüşte ekrana aynı anda en fazla 2 kişi sığar (her oyuncu sayısı ve ekran oranında)', async () => {
+  const { tableLayout, maxViewFov, VIEW } = await import('../public/layout.js');
+  const HEAD = 0.19; // kafa yarıçapı (m)
+  for (let n = 4; n <= 10; n++) {
+    for (const aspect of [16 / 9, 21 / 9, 4 / 3, 390 / 844]) {
+      const L = tableLayout(n, 0);
+      const me = L.pos[0];
+      const others = L.pos.slice(1).map((p) => ({
+        az: Math.atan2(p[2] - me[2], p[0] - me[0]),
+        r: Math.asin(HEAD / Math.hypot(p[0] - me[0], p[2] - me[2])),
+      }));
+      const vfov = maxViewFov(n, aspect);
+      assert.ok(vfov <= VIEW.cap && vfov > 5);
+      const half = Math.atan(Math.tan((vfov * Math.PI) / 360) * aspect);
+      let most = 0;
+      for (let yaw = -1.2; yaw <= 1.2; yaw += 0.002) {
+        most = Math.max(most, others.filter((o) => Math.abs(o.az - yaw) <= half).length);
+      }
+      assert.ok(most <= 2, `n=${n} oran=${aspect.toFixed(2)}: ${most} yüz sığıyor`);
+      if (vfov < VIEW.cap) assert.equal(most, 2, `n=${n}: gereğinden dar`);
+    }
+  }
+});

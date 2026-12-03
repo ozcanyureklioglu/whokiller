@@ -27,6 +27,12 @@ const wrapPi = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a -
  */
 export const RING = { side: [46, 52], nMin: 4, nMax: 10, spacing: 1.4, nearMin: 2.8, edge: 0.72 };
 
+/**
+ * Görüş sınırları. fit: yatay görüş, "3 kişi sığar" genişliğinin bu oranı (kafanın kenardan taşma payı)
+ * cap: dikey görüşün üst sınırı (°; dar/dik ekranlarda)
+ */
+export const VIEW = { fit: 0.85, cap: 70 };
+
 /** n kişilik masada çember: yarıçap r, izleyici–yan komşu arası merkez açısı gap, diğerlerinin arası step. */
 export function ringDims(n) {
   const f = Math.min(1, Math.max(0, (n - RING.nMin) / (RING.nMax - RING.nMin)));
@@ -58,6 +64,19 @@ export function tableLayout(n, you, y = 1.22) {
     face[seat] = [0, 0]; // herkes masanın ortasına döner (gerçek yuvarlak masa gibi)
   }
   return { pos, face, table: { r: r - RING.edge, seat: r } };
+}
+
+/**
+ * En geniş görüş açısı (dikey, derece): ekrana aynı anda en fazla 2 kişi sığsın.
+ * Çemberde diğerleri izleyiciden eşit açı aralığıyla görünür (2 × yan açı / (n − 2)); yatay görüş, üç kişinin
+ * birden sığacağı genişliğin (2 aralık) biraz altında tutulur. aspect = ekran eni / boyu.
+ */
+export function maxViewFov(n, aspect, cap = VIEW.cap) {
+  const side = Math.PI / 2 - ringDims(n).gap / 2; // yan komşunun görünme açısı
+  const spacing = (2 * side) / Math.max(1, n - 2);
+  const hfov = Math.min(Math.PI * 0.9, 2 * spacing * VIEW.fit);
+  const vfov = (2 * Math.atan(Math.tan(hfov / 2) / Math.max(0.1, aspect))) / DEG;
+  return Math.min(cap, vfov);
 }
 
 /**
