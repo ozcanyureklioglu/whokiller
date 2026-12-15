@@ -82,6 +82,18 @@ test('nasıl oynanır: her adımın her dilde görseli ve metni var, görseller 
   }
 });
 
+test('llms.txt: yapay zekâ araçları için oyun özeti düz metin olarak sunulur, kural sayıları config ile uyumlu', async () => {
+  const { DEFAULTS, ROOMS } = await import('../src/config.js');
+  const res = await fetch(`http://127.0.0.1:${srv.port}/llms.txt`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^text\/plain/);
+  const txt = await res.text();
+  assert.match(txt, /^# WhoKiller/);
+  assert.ok(txt.includes(`${DEFAULTS.minPlayers}–${DEFAULTS.maxPlayers} per table`));
+  assert.ok(txt.includes(`seat is held for ${ROOMS.reconnectGraceSec} seconds`));
+  assert.ok(txt.includes(`killer has ${DEFAULTS.killerTimeLimit / 60} minutes`));
+});
+
 test('hızlı oyun: önce ayar ekranı (kodla katılınamaz), sonra rol, koltuklar, bakış yayını, yetkisiz eylemler', async () => {
   const c = await connect();
   await c.wait('welcome');

@@ -47,6 +47,7 @@ public/layout.js     ekrandaki yuvarlak masa düzeni + sunucu düzeniyle bakış
 public/i18n.js       arayüz metinleri (tr, en) — iki dil AYNI anahtarlara sahip olmalı (test denetler)
 public/style.css     stiller (renk değişkenleri :root'ta)
 public/howto/        "Nasıl oynanır" görselleri: <adım>-<dil>.webp (oyundan ekran görüntüleri)
+public/llms.txt      yapay zekâ araçları için oyun özeti (/llms.txt; kural sayıları config ile uyumlu olmalı, test denetler)
 test/                game.test.js (kurallar), e2e.test.js (gerçek sunucu + WebSocket), simulate.js (denge)
 ```
 
@@ -158,5 +159,6 @@ Yeni bir mesajı herkese yayınlamadan önce hile/sızıntı açısından düş�
 6. **Satır sonları**: `core.autocrlf=true` (Windows). Dosyaları düzenlerken mevcut satır sonunu koru.
 7. **"Nasıl oynanır" görselleri** (`public/howto/*.webp`): arayüz ya da kural görsel olarak değişirse
    güncelliğini yitirebilir; metinler `ht.*` anahtarlarında. Adım listesi `public/main.js` → `HOWTO`.
+   Kural, oda ya da kontrol değişikliklerini `public/llms.txt`'e de yansıt.
 8. **README** insanlar içindir: davranış değişikliklerini orada da güncelle (Türkçe).
 9. **Git**: commit/push yalnızca istendiğinde. Ana dal `main`; Render `main`'den yayınlar.

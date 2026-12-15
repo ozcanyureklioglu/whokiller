@@ -17,7 +17,7 @@ npm start            # http://localhost:3000
 
 ## Nasıl oynanır
 
-Oyunun içinde de anlatılır: ana ekranda (başlığın yanında) ve lobide **❔ Nasıl oynanır?** düğmesi 8 adımlık bir pencere açar (roller, masaya bakmak, katil, vatandaş, polis, kazanma, kontroller, odalar). Her adımda oyundan çekilmiş bir ekran görüntüsü var; ← → / kaydırma ile ilerlenir, Esc ile kapanır. Görseller `public/howto/<adım>-<dil>.webp` (Türkçe ve İngilizce ayrı, toplam ~260 KB), metinler `public/i18n.js` → `ht.*`, adım sırası `public/main.js` → `HOWTO`.
+Oyunun içinde de anlatılır: ana ekranda (başlığın yanında) ve lobide **❔ Nasıl oynanır?** düğmesi 9 adımlık bir pencere açar (roller, masaya bakmak, katil, vatandaş, bakma kuralı / savunmasızlık, polis, kazanma, kontroller, odalar). Her adımda oyundan çekilmiş bir ekran görüntüsü var; ← → / kaydırma ile ilerlenir, Esc ile kapanır. Görseller `public/howto/<adım>-<dil>.webp` (Türkçe ve İngilizce ayrı, toplam ~300 KB), metinler `public/i18n.js` → `ht.*`, adım sırası `public/main.js` → `HOWTO`.
 
 Ana ekran üç sekmedir: **⚡ Hızlı oyun** / **🏠 Oda kur** (herkese açık ya da özel) / **🚪 Odaya gir** (kodla, ağındaki odalardan ya da açık odalar listesinden; rozet katılınabilir oda sayısını gösterir). İsim ve karakter (cinsiyet) üstte, her sekme için ortak. Davet linkiyle gelen "Odaya gir"de açılır, aksi halde son seçilen sekme hatırlanır; isimde Enter açık sekmenin ana düğmesidir.
 
@@ -162,6 +162,7 @@ public/main.js       ağ, HUD, girdi      public/scene.js    Three.js sahnesi/ka
 public/layout.js     ekrandaki yuvarlak masa düzeni + sunucunun düzeniyle bakış eşlemesi
 public/i18n.js       arayüz metinleri (Türkçe, İngilizce)
 public/howto/        "Nasıl oynanır" görselleri (oyundan ekran görüntüleri, her dil için)
+public/llms.txt      yapay zekâ araçları için oyunun ayrıntılı özeti (/llms.txt, İngilizce)
 test/                birim + uçtan uca testler, denge simülasyonu
 ```
 
@@ -170,7 +171,7 @@ Sunucu kimin hangi rolde olduğunu yalnızca o oyuncuya söyler; işaret olaylar
 ## Test ve denge
 
 ```bash
-npm test             # 53 test: ağdaki odalar ve katılma isteği, yeniden bağlanma, IP sınırları, işareti kimin gördüğü, bakma kuralı, kurallar, nasıl oynanır görselleri, süre sınırı, cinsiyet, açık/özel oda listesi, oda süresi, oyuncu çıkarma, çok katil/polis, hazır sistemi, çıkış ve rol devri, duraklatma, yuvarlak masa eşlemesi, protokol, çeviri tamlığı
+npm test             # 54 test: llms.txt, ağdaki odalar ve katılma isteği, yeniden bağlanma, IP sınırları, işareti kimin gördüğü, bakma kuralı, kurallar, nasıl oynanır görselleri, süre sınırı, cinsiyet, açık/özel oda listesi, oda süresi, oyuncu çıkarma, çok katil/polis, hazır sistemi, çıkış ve rol devri, duraklatma, yuvarlak masa eşlemesi, protokol, çeviri tamlığı
 npm run sim          # bot-bot simülasyonu: polis/katil kazanma oranları
 node test/simulate.js 500 normal
 ```

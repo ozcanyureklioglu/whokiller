@@ -1,0 +1,70 @@
+# WhoKiller
+
+> WhoKiller is a free, browser-based 3D "wink murder" party game (Killer · Police · Citizen). Players sit around a round table and look around with the mouse or touch. The killer secretly winks at citizens to eliminate them; the police try to catch the killer in the act. Multiplayer with room codes or a public room list; empty seats are filled with bots. No install, no account. Interface in Turkish and English.
+
+Turkish names used in the interface: Katil = Killer, Polis = Police, Vatandaş = Citizen, Hızlı oyun = Quick game, Oda kur = Create room, Odaya gir = Join room, Nasıl oynanır? = How to play.
+
+This file summarizes the game for AI assistants and search tools. All numbers below are the server defaults (`src/config.js`); some can be changed by the room host in the lobby.
+
+## Quick facts
+
+- Genre: social deduction / party game, inspired by the classic real-life "wink murder" game.
+- Platform: any modern browser, desktop and mobile (WebGL via three.js). Works on phones (swipe, joystick, pinch zoom).
+- Players: 4–10 per table (default 6). Missing players are bots. Solo play against bots is possible ("Quick game").
+- Round length: the killer has 5 minutes; a typical round lasts 2–5 minutes.
+- Price: free. No sign-up: enter a nickname, pick a male or female character, play.
+- Languages: Turkish (tr) and English (en); `?lang=en` forces English.
+- Source code: https://github.com/ozcanyureklioglu/whokiller (Node.js server, plain ES-module client).
+
+## How to play
+
+1. **Get your role.** At the start everyone gets a secret role and sees their role card for 5 seconds (no actions during this time). Up to 1 killer and 1 police per 4 players; everyone else is a citizen. Killers know each other, police know each other, citizens know nobody.
+2. **Look around the table.** Move the mouse (or swipe / use the joystick on a phone) to look around. The view is narrow: at most about two people fit on screen, so you must turn to watch others. Put the crosshair on a face to focus on that person. An eye icon above a head means that person is looking at you.
+3. **Killer: wink.** Look a citizen in the eye; when the frame says "eye contact!", left-click or press Space (bottom button on phones) to wink. Only the target sees the wink — plus any police who are looking at the killer at that moment. Other citizens and other killers do not see it. Cooldown between signals: 6 seconds. The host can switch the signal to "tongue out" or "eyebrow raise".
+4. **Citizen: notice it.** If you were looking at the killer when they signaled you, the screen flashes red ("Someone signaled you!"). Press "I'm dead!" within 10 seconds; if you don't, you are eliminated anyway when the time runs out. If you did not see the signal, you don't die. Dead players become spectators and see everyone's role.
+5. **Look rule (vulnerable mode).** A citizen who looks at nobody's face for at least 2 seconds in total during the last 10 seconds becomes *vulnerable*: their screen shakes and glows red-purple. Only that citizen and the killer know (the killer sees a red target mark above their head). The killer can eliminate a vulnerable citizen with a single signal, no eye contact needed. Looking at faces again removes it. Nobody is vulnerable during the first 10 seconds.
+6. **Police: catch them.** The police have a narrow, precise focus and a close-up window of the focused face. Look at the person you saw signaling and left-click / Space ("You're the killer!"). Each police officer has 2 wrong-accusation chances by default (1–3, set in the lobby); a wrong accusation costs a chance and reveals that player as police to everyone. Cooldown between accusations: 2 seconds.
+7. **Who wins?**
+   - Police and citizens win if every killer is caught, or if the killer's 5-minute time limit runs out (a countdown appears for everyone in the last minute).
+   - The killer wins if every citizen is eliminated, or if no police officer has chances left.
+   - If a player leaves mid-game and they were the last killer or the last police with chances, the role passes to a random citizen who hasn't been signaled.
+
+## Controls
+
+- Computer: mouse to look · mouse wheel to zoom · left click or Space: action (wink / accuse / "I'm dead!") · Esc: menu · R: hide your role on screen.
+- Phone: swipe to look · on-screen joystick for continuous turning · pinch to zoom · bottom button: action. The screen is kept awake during a game.
+- Tip: zoom in when faces are far away — winks are much easier to spot up close.
+
+## Rooms and multiplayer
+
+- The home screen has three tabs: **Quick game** (solo vs bots; Esc truly pauses), **Create room** (public or private), **Join room** (by code, or from the public room list).
+- Public rooms appear in the open room list on every player's home screen. Private rooms can be joined only with the room code or invite link.
+- **Rooms on your network:** players on the same home network / Wi-Fi (same public IP) see rooms created from that network. They can join a public one directly; for a private one they send a join request and the host accepts or declines.
+- Lobby: everyone except the host presses "I'm ready"; the host starts. Host settings: player count (4–10), number of killers and police, killer signal, bot difficulty (easy / normal / hard), police chances (1–3). Changing a game setting resets ready states.
+- The host can remove players (in the lobby and during a game). If the host leaves, the next player becomes host.
+- Reconnect: if your connection drops (or you reload the page), your seat is held for 45 seconds and you continue where you left off, role and state included.
+- Limits (free server): rooms close 60 minutes after creation (warning 5 minutes before; a running game is allowed to finish), at most 50 rooms per server, at most 1 room and 2 quick games per network (IP), 12 connections per IP. Rooms live in memory and are lost when the server restarts.
+
+## Fair play / privacy design
+
+- The server is authoritative: all rules (eye contact angles, cooldowns, deaths, win conditions) are computed on the server; the browser only displays.
+- Each client receives only what it may know: its own role, signals only if it is a legitimate witness, vulnerability only for itself (or for the killer). Seat data sent to clients contains no roles or bot flags.
+- Gaze is expressed as yaw/pitch angles; "looking at someone's face" means within 13° (police: 6°), "witnessing the killer" means the gaze is within 28° of the killer.
+
+## Technology
+
+- Server: Node.js ≥ 18, dependency-free HTTP server and a hand-written WebSocket implementation (RFC 6455, text frames). Pure game logic in `src/game.js` (advanced with `update(dt)`), rooms/lobby in `src/rooms.js`, bot AI in `src/bots.js` (bots play only through gaze and guess roles like humans).
+- Client: plain ES modules, no build step; three.js for the 3D scene (low-poly characters with male/female hair and makeup), custom layout that maps each viewer's own ring-shaped table to the server's canonical table.
+- Protocol: JSON over WebSocket at `/ws`. Health check: `/healthz`.
+- Tests: `npm test` (unit + end-to-end with a real server and WebSocket clients); `npm run sim` runs bot-vs-bot balance simulations.
+- Hosting: a single small web service (e.g. Render free tier); `npm ci` then `npm start` (listens on `PORT`, default 3000).
+
+## Links
+
+- [Play](/): the game itself (home screen with the three tabs; "How to play" button opens an illustrated step-by-step guide).
+- [Source code and README (Turkish)](https://github.com/ozcanyureklioglu/whokiller)
+- [Agent / contributor guide](https://github.com/ozcanyureklioglu/whokiller/blob/main/AGENTS.md): detailed rules, protocol and project conventions.
+
+## Credits
+
+Made by a non-game-developer as an AI-assisted side project, in memory of the wink murder game played with friends. Feedback and ideas are welcome via GitHub issues.

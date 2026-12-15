@@ -1311,7 +1311,7 @@ el.canvas.addEventListener('touchcancel', touchEnd, { passive: true });
 // Nasıl oynanır: adım adım anlatım. Her adımın görseli oyundan çekilmiş bir ekran görüntüsü
 // (public/howto/<adım>-<dil>.webp), başlığı ve maddeleri i18n.js'de (ht.<adım>.t / ht.<adım>.b, satır satır).
 // ---------------------------------------------------------------------------
-const HOWTO = ['roles', 'look', 'killer', 'citizen', 'police', 'win', 'controls', 'rooms'];
+const HOWTO = ['roles', 'look', 'killer', 'citizen', 'vuln', 'police', 'win', 'controls', 'rooms'];
 let htStep = 0;
 let htSwipe = null;
 
