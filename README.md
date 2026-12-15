@@ -19,6 +19,8 @@ npm start            # http://localhost:3000
 
 Oyunun içinde de anlatılır: ana ekranda (başlığın yanında) ve lobide **❔ Nasıl oynanır?** düğmesi 8 adımlık bir pencere açar (roller, masaya bakmak, katil, vatandaş, polis, kazanma, kontroller, odalar). Her adımda oyundan çekilmiş bir ekran görüntüsü var; ← → / kaydırma ile ilerlenir, Esc ile kapanır. Görseller `public/howto/<adım>-<dil>.webp` (Türkçe ve İngilizce ayrı, toplam ~260 KB), metinler `public/i18n.js` → `ht.*`, adım sırası `public/main.js` → `HOWTO`.
 
+Ana ekran üç sekmedir: **⚡ Hızlı oyun** / **🏠 Oda kur** (herkese açık ya da özel) / **🚪 Odaya gir** (kodla, ağındaki odalardan ya da açık odalar listesinden; rozet katılınabilir oda sayısını gösterir). İsim ve karakter (cinsiyet) üstte, her sekme için ortak. Davet linkiyle gelen "Odaya gir"de açılır, aksi halde son seçilen sekme hatırlanır; isimde Enter açık sekmenin ana düğmesidir.
+
 0. Ana menüde adını yaz ve **cinsiyetini seç** (Erkek / Kadın): karakterinin görünüşü buna göre çizilir. Seçmeden oyuna girilmez; seçim tarayıcıda hatırlanır. Botların cinsiyeti isimlerinden gelir.
 1. **Hızlı oyun**: tek başına botlara karşı; önce ayar ekranı gelir (oyuncu sayısı, katil/polis sayısı, işaret, bot becerisi), oda kodla katılmaya kapalıdır. **Oda kur**: **herkese açık** (ana ekrandaki listede görünür, isteyen katılır) ya da **özel** (yalnızca kodla / davet linkiyle) oda; eksikler bot olur (bkz. *Odalar*). Katılanlar lobide **"Hazırım"** der (listede ✓ hazır görünür); kurucunun **Başlat** düğmesi diğer herkes hazır olana kadar kilitlidir ("Hazır bekleniyor (1/2)"), sunucu da bunu denetler. Botlar hazır beklemez. Kurucu bir ayarı değiştirirse hazırlar sıfırlanır: herkes son ayarları görüp yeniden onaylar.
 2. Herkes rolünü 5 sn görür (ve kimseye söylemez). Sonra oyun başlar.
@@ -34,6 +36,8 @@ Oyunun içinde de anlatılır: ana ekranda (başlığın yanında) ve lobide **�
 - **Açık odalar listesi** (ana ekran, CS sunucu listesi gibi): kurucunun adı, kişi sayısı (`3/10`), durum (*Lobide* / *Oyunda*) ve odanın kapanmasına kalan süre. Lobidekiler üstte; oyunda ya da dolu olana katılınamaz. Liste sunucudan anlık gelir (değişiklikler 0,3 sn içinde birleştirilip yayınlanır).
 - **Oda süresi:** sunucuda yük birikmesin diye her oda kurulduktan **60 dk** sonra kapanır; **5 dk** kala odadakilere haber verilir, lobide kalan süre görünür. Süre dolduğunda oyun sürüyorsa oda, oyun bitip sonuç ekranı görüldükten (15 sn) sonra kapanır; herkes ana ekrana döner. Sunucuda aynı anda en fazla **50 oda** olabilir. Boş kalan oda hemen silinir. Ayarlar `src/config.js` → `ROOMS`.
 - **Kurucu oyuncu çıkarabilir:** lobide oyuncu listesinde, oyun sırasında Esc menüsünde **Çıkar** (iki tıkla onay). AFK kalanlar ya da yeniden girip eski girişi odada kalanlar için. Çıkarılan ana ekrana döner; oyundaysa herkese "kurucu tarafından çıkarıldı" diye duyurulur ve rolü gerekirse (son katil / hakkı olan son polis) başkasına geçer.
+- **Bağlantı koparsa:** oyuncunun koltuğu **45 sn** tutulur; tarayıcı kendiliğinden yeniden bağlanır ve sekmede saklanan oturumla aynı koltuğa, aynı role, oyunun o anki durumuna döner (ekranda "yeniden bağlanılıyor"). Sayfa yenilense de aynı oyuna dönülür. Diğerleri akışta "bağlantısı koptu / geri döndü" görür; lobide kopan oyuncu "bağlantı koptu" yazar ve "Hazırım" beklenmez. Tek kişilik oyun kopunca bekler. Sunucu 10 sn'de bir ping atar, 25 sn ses gelmeyen bağlantıyı kopmuş sayar. Oyun sırasında ekran kararmaz (Wake Lock; yalnızca https'te).
+- **Aynı ağdan (ev / Wi-Fi) sınırlar:** aynı IP'den en fazla 12 bağlantı (aynı evden 10 kişilik masa rahat oynanır), ama **1 oda** ve ayrıca en fazla 2 hızlı oyun. İkinci kişi oda kurmaya çalışınca ana ekrandaki **Ağındaki odalar** bölümünde evdeki odayı görür: herkese açıksa **Katıl**, özelse **İstek gönder** (kodu gösterilmez). Kurucunun lobisinde **Katılmak isteyenler** kutusu çıkar: **Kabul et** / **Reddet**. Oyun başlayınca bekleyen istekler düşer. Render'da gerçek IP proxy başlığından alınır. Ayarlar `src/config.js` → `ROOMS` (`maxConnPerIp`, `maxRoomsPerIp`, `maxSoloPerIp`).
 
 ### Karakterlerin görünüşü
 
@@ -166,7 +170,7 @@ Sunucu kimin hangi rolde olduğunu yalnızca o oyuncuya söyler; işaret olaylar
 ## Test ve denge
 
 ```bash
-npm test             # 47 test: işareti kimin gördüğü, bakma kuralı, kurallar, nasıl oynanır görselleri, süre sınırı, cinsiyet, açık/özel oda listesi, oda süresi, oyuncu çıkarma, çok katil/polis, hazır sistemi, çıkış ve rol devri, duraklatma, yuvarlak masa eşlemesi, protokol, çeviri tamlığı
+npm test             # 53 test: ağdaki odalar ve katılma isteği, yeniden bağlanma, IP sınırları, işareti kimin gördüğü, bakma kuralı, kurallar, nasıl oynanır görselleri, süre sınırı, cinsiyet, açık/özel oda listesi, oda süresi, oyuncu çıkarma, çok katil/polis, hazır sistemi, çıkış ve rol devri, duraklatma, yuvarlak masa eşlemesi, protokol, çeviri tamlığı
 npm run sim          # bot-bot simülasyonu: polis/katil kazanma oranları
 node test/simulate.js 500 normal
 ```

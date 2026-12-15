@@ -13,43 +13,69 @@
   <!-- Metinler i18n.js'den gelir: data-i18n="anahtar" (metin), data-i18n-ph="anahtar" (placeholder).
        Buradaki Türkçe metinler yalnızca JS yüklenene kadar görünür. -->
 
-  <!-- ANA MENÜ -->
+  <!-- ANA MENÜ: üstte isim + cinsiyet (her yol için gerekli), altta üç sekme: Hızlı oyun / Oda kur / Odaya gir -->
   <main id="home" class="screen">
-    <div class="card">
+    <div class="card home">
       <div class="homeHead">
         <h1>Who<b>Killer</b></h1>
         <button type="button" class="ghost pill" data-howto data-i18n="ht.open">❔ Nasıl oynanır?</button>
       </div>
       <p class="tag" data-i18n="home.tag">Göz kırpmayı yakala&hellip; ya da fark edip öl.</p>
-      <label class="field"><span data-i18n="home.name">Adın</span>
-        <input id="name" maxlength="14" autocomplete="off" placeholder="Takma adın" data-i18n-ph="home.namePh">
-      </label>
-      <!-- Cinsiyet: karakterin görünüşü (saç, makyaj) buna göre. Seçilmeden oyuna girilmez (main.js → gender) -->
-      <div class="field"><span data-i18n="home.gender">Cinsiyet</span>
-        <div id="gender" class="seg" role="radiogroup">
-          <button type="button" data-g="m" role="radio" aria-checked="false" data-i18n="gender.m">Erkek</button>
-          <button type="button" data-g="f" role="radio" aria-checked="false" data-i18n="gender.f">Kadın</button>
+      <div class="idRow">
+        <label class="field"><span data-i18n="home.name">Adın</span>
+          <input id="name" maxlength="14" autocomplete="off" placeholder="Takma adın" data-i18n-ph="home.namePh">
+        </label>
+        <!-- Cinsiyet: karakterin görünüşü (saç, makyaj) buna göre. Seçilmeden oyuna girilmez (main.js → gender) -->
+        <div class="field"><span data-i18n="home.genderShort">Karakterin</span>
+          <div id="gender" class="seg" role="radiogroup">
+            <button type="button" data-g="m" role="radio" aria-checked="false" data-i18n="gender.m">Erkek</button>
+            <button type="button" data-g="f" role="radio" aria-checked="false" data-i18n="gender.f">Kadın</button>
+          </div>
         </div>
       </div>
-      <button id="btnQuick" class="primary" disabled><span data-i18n="home.quick">Hızlı oyun</span><small data-i18n="home.quickSub">botlara karşı, tek başına</small></button>
-      <!-- Kurulacak odanın türü: herkese açık (aşağıdaki listede görünür) ya da özel (yalnızca kodla) -->
-      <div id="roomType" class="seg small" role="radiogroup">
-        <button type="button" data-v="public" role="radio" aria-checked="true" data-i18n="room.public">🌐 Herkese açık</button>
-        <button type="button" data-v="private" role="radio" aria-checked="false" data-i18n="room.private">🔒 Özel (kodla)</button>
+
+      <div id="homeTabs" class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="quick" aria-selected="true"><i class="ti">⚡</i><span data-i18n="tab.quick">Hızlı oyun</span></button>
+        <button type="button" role="tab" data-tab="create" aria-selected="false"><i class="ti">🏠</i><span data-i18n="tab.create">Oda kur</span></button>
+        <button type="button" role="tab" data-tab="join" aria-selected="false"><i class="ti">🚪</i><span data-i18n="tab.join">Odaya gir</span><b id="joinBadge" class="badge hidden"></b></button>
       </div>
-      <div class="split">
-        <button id="btnCreate" disabled data-i18n="home.create">Oda kur</button>
-        <div class="join">
-          <input id="joinCode" maxlength="5" autocomplete="off" placeholder="KOD" data-i18n-ph="home.codePh">
-          <button id="btnJoin" disabled data-i18n="home.join">Katıl</button>
-        </div>
-      </div>
-      <!-- Açık odalar (sunucu "rooms" mesajıyla günceller) -->
-      <section id="roomList">
-        <div class="rlHead"><b data-i18n="list.title">Açık odalar</b><small id="rlCount" class="muted"></small></div>
-        <ul id="rooms"></ul>
-        <p id="roomsEmpty" class="muted" data-i18n="list.empty">Şu an açık oda yok. İlk odayı sen kur!</p>
+
+      <!-- Hızlı oyun: botlara karşı, tek başına -->
+      <section class="panel" data-panel="quick" role="tabpanel">
+        <p class="panelLead" data-i18n="quick.lead">Botlara karşı tek başına oyna. Ayarları seçip hemen başla; kuralları öğrenmek için ideal.</p>
+        <button id="btnQuick" class="primary bigBtn" disabled data-i18n="quick.start">Oyunu başlat</button>
       </section>
+
+      <!-- Oda kur: herkese açık (listede görünür) ya da özel (kodla; aynı ağdakiler istek gönderebilir) -->
+      <section class="panel" data-panel="create" role="tabpanel">
+        <div id="roomType" class="typeCards" role="radiogroup">
+          <button type="button" data-v="public" role="radio" aria-checked="true"><span data-i18n="room.public">🌐 Herkese açık</span><small data-i18n="create.publicSub">Ana ekrandaki listede görünür, isteyen katılır.</small></button>
+          <button type="button" data-v="private" role="radio" aria-checked="false"><span data-i18n="room.privateShort">🔒 Özel</span><small data-i18n="create.privateSub">Yalnızca kod / davet linkiyle. Aynı ağdakiler istek gönderir.</small></button>
+        </div>
+        <p id="netNote" class="netNote hidden"><span data-i18n="create.netNote">Ağında zaten açık bir oda var.</span> <button type="button" class="linkBtn" data-goto="join" data-i18n="create.netGo">Odaya gir →</button></p>
+        <button id="btnCreate" class="primary bigBtn" disabled data-i18n="create.btn">Odayı kur</button>
+        <p class="panelNote muted" data-i18n="create.note">Arkadaşların kodla ya da listeden katılır; eksik oyuncular bot olur. Oda 60 dakika açık kalır.</p>
+      </section>
+
+      <!-- Odaya gir: kodla, ağındaki odalardan ya da açık odalar listesinden -->
+      <section class="panel" data-panel="join" role="tabpanel">
+        <div class="join">
+          <input id="joinCode" maxlength="5" autocomplete="off" placeholder="KOD" data-i18n-ph="home.codePh" aria-label="Oda kodu">
+          <button id="btnJoin" class="primary" disabled data-i18n="home.join">Katıl</button>
+        </div>
+        <!-- Ağındaki odalar: aynı IP'den (aynı ev / Wi-Fi) kurulmuş odalar; özelse kurucudan katılma izni istenir -->
+        <section id="netList" class="hidden">
+          <div class="rlHead"><b data-i18n="net.title">Ağındaki odalar</b><small class="muted" data-i18n="net.sub">aynı Wi-Fi / ağdan</small></div>
+          <ul id="netRooms" class="roomRows"></ul>
+        </section>
+        <!-- Açık odalar (sunucu "rooms" mesajıyla günceller) -->
+        <section id="roomList">
+          <div class="rlHead"><b data-i18n="list.title">Açık odalar</b><small id="rlCount" class="muted"></small></div>
+          <ul id="rooms"></ul>
+          <p id="roomsEmpty" class="muted" data-i18n="list.empty">Şu an açık oda yok. İlk odayı sen kur!</p>
+        </section>
+      </section>
+
       <p id="connState" class="muted" data-i18n="conn.connecting">Sunucuya bağlanıyor&hellip;</p>
       <div class="qrows">
         <label class="qrow muted"><span data-i18n="home.lang">Dil</span>
@@ -88,6 +114,11 @@
         <small id="roomTimer" class="muted"></small>
       </div>
       <p id="visNote" class="muted"></p>
+      <!-- Kurucu: aynı ağdan katılma istekleri (Kabul et / Reddet) -->
+      <div id="reqBox" class="hidden">
+        <p class="reqTitle" data-i18n="lobby.reqTitle">Katılmak isteyenler (aynı ağdan)</p>
+        <ul id="reqList"></ul>
+      </div>
       <ul id="plist"></ul>
       <div id="settings">
         <label class="field"><span><span data-i18n="lobby.total">Toplam oyuncu:</span> <b id="totalVal">6</b></span>
@@ -218,6 +249,9 @@
       </div>
     </div>
   </section>
+
+  <!-- Bağlantı koptu: odadayken üstte görünür, oyun ekranı yerinde kalır (main.js → connect) -->
+  <div id="reconnect"><i></i><span data-i18n="conn.retry">Bağlantı koptu, yeniden bağlanılıyor…</span></div>
 
   <div id="fatal" class="hidden"></div>
   <div id="toasts"></div>

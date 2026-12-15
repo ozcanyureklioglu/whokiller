@@ -29,6 +29,8 @@ export class Game {
     this.playStart = null;      // oyunun (rol kartından sonra) başladığı an; katilin süresi buradan sayılır
     this.countdownSent = false; // son dakika geri sayımı duyuruldu mu
     this.stats = {}; // simülasyon istatistikleri (bot suçlamaları nasıl sonuçlandı)
+    this.revealed = {}; // herkesin öğrendiği roller (yakalanan katil, yanlış suçlayan polis, çıkanlar): geri bağlanana
+    this.overMsg = null; // oyun sonu mesajı (bittikten sonra geri bağlanana tekrar gönderilir)
 
     // Katil ve polis sayısı: lobide seçilir, oyuncu sayısına göre sınırlanır (bkz. maxRoleCount).
     const maxR = maxRoleCount(this.n);
@@ -102,6 +104,34 @@ export class Game {
         pos: q.pos.map((v) => +v.toFixed(3)),
       })),
     };
+  }
+
+  /**
+   * Bağlantısı kopup geri dönen oyuncu için: start mesajı + oyunun o anki durumu (yalnızca onun görmesi
+   * gerekenler). İstemci bununla masayı, ölüleri, sayaçları ve kendi durumunu yeniden kurar.
+   */
+  resumePayload(p) {
+    const pay = this.startPayload(p);
+    const now = this.time;
+    pay.resume = {
+      phase: this.phase,
+      revealLeft: Math.max(0, this.cfg.revealSeconds - now),
+      dead: this.players.filter((q) => !q.alive && !q.left).map((q) => q.id),
+      left: this.players.filter((q) => q.left).map((q) => q.id),
+      citizensLeft: this.players.filter((q) => q.alive && q.role === 'citizen').length,
+      citizensTotal: this.players.filter((q) => q.role === 'citizen' && !q.left).length,
+      killersLeft: this.players.filter((q) => q.alive && q.role === 'killer').length,
+      cooldownLeft: Math.max(0, (p.role === 'police' ? p.accuseUntil : p.cooldownUntil) - now),
+      noticedLeft: p.pending && p.alive ? Math.max(0, p.pending.since + this.cfg.noticeSeconds - now) : 0,
+      noticeTotal: this.cfg.noticeSeconds,
+      timeLeft: this.timeLeft(),
+      countdown: this.countdownSent,
+      vuln: p.role === 'killer' ? this.players.filter((q) => q.alive && q.vulnerable).map((q) => q.id) : [],
+      selfVuln: !!p.vulnerable,
+      // Seyirci herkesin rolünü görür; diğerleri yalnızca herkese açıklananları
+      roles: !p.alive && this.cfg.spectatorsSeeRoles ? this.roleMap() : { ...this.revealed },
+    };
+    return pay;
   }
 
   // ---------- Zaman ----------
@@ -329,11 +359,14 @@ export class Game {
     p.accuseUntil = this.time + this.cfg.accuseCooldown;
     if (tgt.role === 'killer') {
       // Yakalanan katil oyundan çıkar; son katil da yakalandıysa kill() oyunu polis lehine bitirir.
+      this.revealed[p.id] = 'police';
+      this.revealed[tgt.id] = 'killer';
       this.emit({ t: 'accused', by: p.id, target: tgt.id, correct: true, lives: p.lives }, null);
       this.kill(tgt, 'caught');
       return { ok: true, correct: true };
     }
     p.lives -= 1;
+    this.revealed[p.id] = 'police';
     this.emit({ t: 'accused', by: p.id, target: tgt.id, correct: false, lives: p.lives }, null);
     // Hakkı biten polis masada kalır ama suçlayamaz. Hiçbir polisin hakkı kalmadıysa katiller kazanır.
     if (!this.players.some((q) => q.role === 'police' && q.alive && q.lives > 0)) this.finish('killer', 'policeOut');
@@ -346,7 +379,8 @@ export class Game {
     this.winner = winner;
     this.reason = reason;
     this.sched = [];
-    this.emit({ t: 'over', winner, reason, roles: this.roleList() }, null);
+    this.overMsg = { t: 'over', winner, reason, roles: this.roleList() };
+    this.emit(this.overMsg, null);
   }
 
   // ---------- Yardımcılar ----------
@@ -368,6 +402,7 @@ export class Game {
     if (!p || p.left || this.phase === 'over') return;
     const wasAlive = p.alive;
     p.left = true;
+    this.revealed[p.id] = p.role;
     p.alive = false;
     p.pending = null;
     p.bot = true; // artık ona mesaj gönderilmez, bakışı yayınlanmaz

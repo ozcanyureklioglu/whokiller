@@ -2,9 +2,13 @@
 // Odalar herkese açık (ana ekranda listelenir) ya da özel (yalnızca kodla) olur; her odanın bir ömrü vardır.
 import { Game } from './game.js';
 import { DEFAULTS, SIGNALS, DIFFICULTY, ROOMS, maxRoleCount } from './config.js';
+import crypto from 'node:crypto';
 import { BOTS, cleanName, cleanGender, clamp, shuffle } from './util.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Bağlantısı kopmuş oyuncunun yerine geçen sahte bağlantı: gönderilenler yok sayılır. */
+const OFFLINE = { send() {}, close() {}, ping() {}, lastSeen: Infinity };
 
 /** Sunucuyu ayakta tutmayan zamanlayıcı (testler ve kapanış beklemesin). */
 function later(ms, fn) {
@@ -46,6 +50,11 @@ class Room {
     this.expired = false;
     this.destroyed = false;
     this.closeTimer = null;
+    // Aynı ağdan (kurucunun IP'si) katılma istekleri: kurucu onaylarsa girer. netRef: istek için odanın
+    // gizli kimliği (özel odanın kodu ağdakilere gösterilmez).
+    this.creatorIp = null;
+    this.netRef = crypto.randomUUID().slice(0, 12);
+    this.requests = new Map(); // client.id -> client
     this.lifeTimers = [
       later(life - mgr.cfg.warnMin * 60000, () => this.warn()),
       later(life, () => this.expire()),
@@ -89,7 +98,10 @@ class Room {
       public: this.isPublic,
       expiresIn: this.expiresIn(),
       hostId: this.hostId,
-      players: [...this.members.values()].map((c) => ({ id: c.id, name: c.name, gender: c.gender, ready: this.ready.has(c.id) })),
+      requests: [...this.requests.values()].map((c) => ({ id: c.id, name: c.name })), // kurucu onaylar
+      players: [...this.members.values()].map((c) => ({
+        id: c.id, name: c.name, gender: c.gender, ready: this.ready.has(c.id), offline: !!c.offline,
+      })),
       settings: {
         ...this.settings, min: DEFAULTS.minPlayers, max: DEFAULTS.maxPlayers, maxRoles,
         // Bilgi amaçlı (lobide gösterilir): katilin süresi ve geri sayımın başladığı son saniyeler
@@ -120,6 +132,7 @@ class Room {
     let name = client.name;
     for (let i = 2; taken.has(name); i++) name = `${client.name.slice(0, 11)} ${i}`;
     client.name = name;
+    client.pendingRoom?.dropRequest(client);
     this.members.set(client.id, client);
     client.room = this;
     if (!this.hostId) this.hostId = client.id;
@@ -132,6 +145,7 @@ class Room {
   remove(client, reason = 'left') {
     if (!this.members.delete(client.id)) return;
     client.room = null;
+    this.mgr.forget(client); // kopmuşsa artık geri dönemez
     this.ready.delete(client.id);
     this.setPaused(false);
     // Oyun sırasında çıkan: herkese duyurulur, gerekirse rolü başkasına geçer (bkz. Game.leave).
@@ -158,6 +172,28 @@ class Room {
     this.mgr.sendList(target); // ana ekrana döner: açık odaları görsün
   }
 
+  /** Oyuncunun bağlantısı koptu: koltuğu bir süre tutulur (bkz. Rooms.goOffline). */
+  onOffline(client) {
+    if (this.game && this.game.phase !== 'over') {
+      if (this.solo) this.setPaused(true); // tek kişilik oyun beklesin
+      this.emit({ t: 'presence', id: client.id, online: false }, null);
+    } else {
+      this.broadcastLobby();
+    }
+  }
+
+  /** Kopan oyuncu geri bağlandı: kaldığı yerden (lobi ya da oyunun o anki durumu) devam eder. */
+  onResume(client) {
+    const send = (m) => client.conn.send(JSON.stringify(m));
+    send(this.lobbyMsg());
+    if (!this.game) return this.broadcastLobby();
+    const p = this.game.byId.get(client.id);
+    if (p && !p.left) send(this.game.resumePayload(p));
+    if (this.game.overMsg) send(this.game.overMsg);
+    if (this.solo) this.setPaused(false);
+    this.emit({ t: 'presence', id: client.id, online: true }, null);
+  }
+
   /**
    * Duraklatma (Esc menüsü): yalnızca odada tek insan varsa oyun gerçekten durur (botlar dahil her şey).
    * Çok oyunculu oyunda menü açılır ama oyun diğerleri için akmaya devam eder.
@@ -170,7 +206,7 @@ class Room {
 
   /** Kurucunun başlatabilmesi için diğer tüm insanlar hazır mı? (Tek kişilik odada her zaman evet.) */
   allReady() {
-    for (const id of this.members.keys()) if (id !== this.hostId && !this.ready.has(id)) return false;
+    for (const [id, c] of this.members) if (id !== this.hostId && !c.offline && !this.ready.has(id)) return false;
     return true;
   }
 
@@ -221,7 +257,52 @@ class Room {
     for (const c of members) this.mgr.sendList(c);
   }
 
+  // ---------- Aynı ağdan katılma isteği ----------
+  /** Ağdaki birinin katılma isteği: herkese açık odaya doğrudan girer, özel odada kurucunun onayını bekler. */
+  requestJoin(client) {
+    if (this.game) return this.mgr.err(client, 'Bu odada oyun devam ediyor.', 'inProgress');
+    if (this.members.size >= DEFAULTS.maxPlayers) return this.mgr.err(client, 'Oda dolu.', 'full');
+    if (this.isPublic) return this.add(client);
+    if (client.pendingRoom && client.pendingRoom !== this) client.pendingRoom.dropRequest(client);
+    this.requests.set(client.id, client);
+    client.pendingRoom = this;
+    client.conn.send(JSON.stringify({ t: 'joinPending', ref: this.netRef }));
+    this.broadcastLobby();
+  }
+
+  /** Kurucunun cevabı: kabul edilen odaya girer (yer varsa), reddedilene haber verilir. */
+  answerJoin(host, id, ok) {
+    if (host.id !== this.hostId) return;
+    const c = this.requests.get(String(id));
+    if (!c) return;
+    this.requests.delete(c.id);
+    c.pendingRoom = null;
+    const can = ok && !c.room && !this.game && this.members.size < DEFAULTS.maxPlayers && this.mgr.clients.has(c);
+    if (can) this.add(c);
+    else {
+      c.conn.send(JSON.stringify({ t: 'joinDenied' }));
+      this.broadcastLobby();
+    }
+  }
+
+  /** İstek düşer (isteyen ayrıldı / başka odaya girdi). */
+  dropRequest(client) {
+    if (!this.requests.delete(client.id)) return;
+    client.pendingRoom = null;
+    if (!this.game && !this.destroyed) this.broadcastLobby();
+  }
+
+  /** Bekleyen tüm istekler reddedilir (oyun başladı / oda kapandı). */
+  denyAll() {
+    for (const c of this.requests.values()) {
+      c.pendingRoom = null;
+      c.conn.send(JSON.stringify({ t: 'joinDenied' }));
+    }
+    this.requests.clear();
+  }
+
   destroy() {
+    this.denyAll();
     if (this.destroyed) return;
     this.destroyed = true;
     if (this.timer) clearInterval(this.timer);
@@ -260,6 +341,7 @@ class Room {
     if (client.id !== this.hostId) return this.mgr.err(client, 'Oyunu yalnızca oda kurucusu başlatabilir.', 'hostOnly');
     if (this.game) return;
     if (!this.allReady()) return this.mgr.err(client, 'Herkes hazır değil.', 'notReady');
+    this.denyAll(); // oyun başladı: bekleyen istekler düşer
     this.ready.clear(); // oyun bitip lobiye dönülünce herkes yeniden hazır olur
     const humans = [...this.members.values()];
     const total = this.playerCount();
@@ -326,7 +408,8 @@ export class Rooms {
     this.cfg = { ...ROOMS, ...roomCfg };
     this.listTimer = null;
     this.closed = false;
-    this.hb = setInterval(() => this.heartbeat(), 20000);
+    this.sessions = new Map(); // oturum anahtarı -> client (yeniden bağlanınca aynı oyuncuya dönülür)
+    this.hb = setInterval(() => this.heartbeat(), this.cfg.pingSec * 1000);
     this.hb.unref();
   }
 
@@ -335,6 +418,7 @@ export class Rooms {
     clearInterval(this.hb);
     if (this.listTimer) clearTimeout(this.listTimer);
     for (const room of [...this.rooms.values()]) room.destroy();
+    for (const c of this.sessions.values()) if (c.graceTimer) clearTimeout(c.graceTimer);
     for (const c of this.clients) c.conn.close(1001);
   }
 
@@ -360,8 +444,34 @@ export class Rooms {
       .map((r) => r.listEntry());
   }
 
+  /**
+   * İstemcinin ağındaki (aynı IP'den kurulmuş) odalar: herkese açıksa kodla, özelse yalnızca istek kimliğiyle.
+   * Böylece aynı evdekiler oda sınırına takılınca var olan odayı görüp katılabilir / istek gönderebilir.
+   */
+  networkList(client) {
+    if (!client.ip || client.ip === '?') return [];
+    return [...this.rooms.values()]
+      .filter((r) => !r.solo && !r.expired && r.creatorIp === client.ip && !r.members.has(client.id))
+      .map((r) => {
+        const { code, ...e } = r.listEntry();
+        return { ...e, ref: r.netRef, private: !r.isPublic, ...(r.isPublic ? { code } : {}) };
+      });
+  }
+
+  /** Aynı ağdan katılma isteği (ref: odanın ağ kimliği). */
+  joinRequest(client, m) {
+    if (client.room) return;
+    const room = [...this.rooms.values()].find((r) => r.netRef === m.ref);
+    if (!room || room.solo || room.expired || room.creatorIp !== client.ip) {
+      return this.err(client, 'Oda bulunamadı.', 'noRoom');
+    }
+    client.name = cleanName(m.name);
+    client.gender = cleanGender(m.gender);
+    room.requestJoin(client);
+  }
+
   sendList(client) {
-    client.conn.send(JSON.stringify({ t: 'rooms', rooms: this.publicList() }));
+    client.conn.send(JSON.stringify({ t: 'rooms', rooms: this.publicList(), network: this.networkList(client) }));
   }
 
   /** Liste değişti: kısa bir gecikmeyle (art arda değişiklikler birleşir) odada olmayan herkese gönder. */
@@ -369,27 +479,89 @@ export class Rooms {
     if (this.listTimer || this.closed) return;
     this.listTimer = later(this.cfg.listThrottleMs, () => {
       this.listTimer = null;
-      const data = JSON.stringify({ t: 'rooms', rooms: this.publicList() });
-      for (const c of this.clients) if (!c.room) c.conn.send(data);
+      const rooms = this.publicList();
+      for (const c of this.clients) {
+        if (!c.room) c.conn.send(JSON.stringify({ t: 'rooms', rooms, network: this.networkList(c) }));
+      }
     });
   }
 
-  handleConnection(conn) {
-    const client = { id: `p${this.nextId++}`, conn, name: 'Oyuncu', gender: 'm', room: null, sec: 0, count: 0 };
+  handleConnection(conn, ip = '?') {
+    // Aynı IP'den çok fazla bağlantı: reddet (aynı evden oynayanlar için sınır cömert)
+    let fromIp = 0;
+    for (const c of this.clients) if (c.ip === ip) fromIp++;
+    if (fromIp >= this.cfg.maxConnPerIp) {
+      conn.send(JSON.stringify({ t: 'err', msg: 'Bu adresten çok fazla bağlantı var.', code: 'tooManyConn' }));
+      return conn.close(1008);
+    }
+    const client = {
+      id: `p${this.nextId++}`, conn, ip, name: 'Oyuncu', gender: 'm', room: null, sec: 0, count: 0,
+      token: crypto.randomUUID(), offline: false, graceTimer: null,
+    };
+    this.sessions.set(client.token, client);
+    this.bind(client, conn);
+    conn.send(JSON.stringify({ t: 'welcome', id: client.id, token: client.token }));
+    this.sendList(client);
+  }
+
+  /** Bağlantıyı oyuncuya bağlar. Oyuncu başka bir bağlantıya geçtiyse eski bağlantının kapanması yok sayılır. */
+  bind(client, conn) {
+    client.conn = conn;
     this.clients.add(client);
     conn.onmessage = (txt) => this.onMessage(client, txt);
     conn.onclose = () => {
-      client.room?.remove(client);
+      if (client.conn !== conn) return;
       this.clients.delete(client);
+      client.pendingRoom?.dropRequest(client);
+      if (client.room) this.goOffline(client);
+      else this.forget(client);
     };
-    conn.send(JSON.stringify({ t: 'welcome', id: client.id }));
-    this.sendList(client);
+  }
+
+  /** Odadaki oyuncunun bağlantısı koptu: koltuğu reconnectGraceSec boyunca tutulur, sonra odadan çıkar. */
+  goOffline(client) {
+    client.offline = true;
+    client.conn = OFFLINE;
+    client.room.onOffline(client);
+    client.graceTimer = later(this.cfg.reconnectGraceSec * 1000, () => {
+      client.graceTimer = null;
+      if (client.offline) client.room?.remove(client);
+      this.forget(client);
+    });
+  }
+
+  /** Oturumu kapatır (geri dönülemez). Bağlı oyuncunun oturumu sürer; yalnızca kopmuş olanınki silinir. */
+  forget(client) {
+    if (client.graceTimer) { clearTimeout(client.graceTimer); client.graceTimer = null; }
+    if (client.offline || !this.clients.has(client)) this.sessions.delete(client.token);
+  }
+
+  /**
+   * Yeniden bağlanma: yeni bağlantı, eski oturum anahtarıyla oyuncuya geri döner (aynı kimlik, koltuk, rol).
+   * Eski bağlantı henüz kopmuş sayılmamışsa (ağ değişti, sunucu fark etmedi) yeni bağlantı onun yerini alır.
+   */
+  resume(fresh, token) {
+    const old = typeof token === 'string' ? this.sessions.get(token) : null;
+    if (!old || old === fresh || !old.room) {
+      return fresh.conn.send(JSON.stringify({ t: 'resumed', ok: false }));
+    }
+    // Geçici bağlantının oturumunu bırak, bağlantıyı eski oyuncuya aktar
+    this.sessions.delete(fresh.token);
+    this.clients.delete(fresh);
+    const prev = old.conn;
+    if (old.graceTimer) { clearTimeout(old.graceTimer); old.graceTimer = null; }
+    old.offline = false;
+    old.ip = fresh.ip;
+    this.bind(old, fresh.conn);
+    if (prev !== OFFLINE) prev.close(1000); // eski bağlantı (artık yok sayılır)
+    old.conn.send(JSON.stringify({ t: 'resumed', ok: true, id: old.id }));
+    old.room.onResume(old);
   }
 
   heartbeat() {
     const now = Date.now();
-    for (const c of this.clients) {
-      if (now - c.conn.lastSeen > 70000) c.conn.close(1001);
+    for (const c of [...this.clients]) {
+      if (now - c.conn.lastSeen > this.cfg.deadAfterSec * 1000) c.conn.close(1001);
       else c.conn.ping();
     }
   }
@@ -405,6 +577,7 @@ export class Rooms {
 
     switch (m.t) {
       case 'join': return this.join(client, m);
+      case 'resume': return client.room ? undefined : this.resume(client, m.token);
       case 'list': return client.room ? undefined : this.sendList(client);
       case 'leave': {
         room?.remove(client);
@@ -418,6 +591,8 @@ export class Rooms {
       case 'pause': return room?.pause(client, m.on);
       case 'ready': return room?.setReady(client, !!m.on);
       case 'kick': return room?.kick(client, m.id);
+      case 'joinReq': return this.joinRequest(client, m);
+      case 'joinReply': return room?.answerJoin(client, m.id, !!m.ok);
       case 'gaze': return room?.game?.setGaze(client.id, Number(m.y), Number(m.p));
       case 'wink':
       case 'accuse':
@@ -440,11 +615,23 @@ export class Rooms {
     client.gender = cleanGender(m.gender); // isim ekranında seçilir; karakterin görünüşünü belirler
     let room;
     if (m.create || m.quick) {
+      // Aynı ağdan (IP) sınır: odalar ve hızlı oyunlar ayrı sayılır (biri hızlı oynarken diğeri oda kurabilsin)
+      const solo = !!m.quick;
+      let mine = 0;
+      for (const r of this.rooms.values()) if (r.creatorIp === client.ip && r.solo === solo) mine++;
+      if (solo && mine >= this.cfg.maxSoloPerIp) {
+        return this.err(client, 'Ağından aynı anda çok fazla hızlı oyun var.', 'tooManySolo');
+      }
+      if (!solo && mine >= this.cfg.maxRoomsPerIp) {
+        this.sendList(client); // ağındaki odayı görsün: katılsın ya da istek göndersin
+        return this.err(client, 'Ağında zaten açık bir oda var.', 'tooManyRooms');
+      }
       if (this.rooms.size >= this.cfg.maxRooms) {
         return this.err(client, 'Sunucuda şu an çok fazla oda var. Biraz sonra dene.', 'serverFull');
       }
       // Hızlı oyun da önce ayar ekranına (lobiye) gelir; botlara karşı tek kişilik, kodu paylaşılmayan oda.
       room = new Room(this, this.newCode(), { solo: !!m.quick, isPublic: !!m.public });
+      room.creatorIp = client.ip;
       this.rooms.set(room.code, room);
     } else {
       room = this.rooms.get(String(m.room || '').toUpperCase().trim());

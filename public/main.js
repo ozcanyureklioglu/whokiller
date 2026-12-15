@@ -40,6 +40,8 @@ const el = {
   roomType: $('#roomType'), rooms: $('#rooms'), roomsEmpty: $('#roomsEmpty'), rlCount: $('#rlCount'),
   roomRow: $('#roomRow'), visSeg: $('#visSeg'), roomTimer: $('#roomTimer'), visNote: $('#visNote'),
   kickBox: $('#kickBox'), kickList: $('#kickList'),
+  homeTabs: $('#homeTabs'), joinBadge: $('#joinBadge'), netNote: $('#netNote'),
+  netList: $('#netList'), netRooms: $('#netRooms'), reqBox: $('#reqBox'), reqList: $('#reqList'),
   howto: $('#howto'), htStep: $('#htStep'), htImgBox: $('#htImgBox'), htImg: $('#htImg'), htTitle: $('#htTitle'),
   htText: $('#htText'), htDots: $('#htDots'), htPrev: $('#htPrev'), htNext: $('#htNext'), htClose: $('#htClose'),
 };
@@ -48,11 +50,16 @@ const S = {
   ws: null, id: null, code: null, hostId: null, players: [], settings: null,
   gender: null, // 'm' | 'f': isim ekranında seçilir (karakterin görünüşü); seçilmeden oyuna girilmez
   roomType: 'public', // kurulacak odanın türü: 'public' (listede görünür) | 'private' (yalnızca kodla)
+  netRooms: [], // ağımdaki (aynı IP'den kurulmuş) odalar; özelse istekle girilir
+  pendingRef: null, // katılma isteği gönderdiğim ağ odası (kurucunun onayı bekleniyor)
   publicRooms: [], // ana ekrandaki açık odalar (sunucunun "rooms" mesajı; endAt: kapanma anı)
   isPublic: false, roomEndAt: 0, // içinde bulunduğum odanın görünürlüğü ve kapanma anı
   game: null, world: null, locked: false, roleHidden: false,
   menu: false, menuAt: 0, unlocking: false, solo: false,
   gaze: new Map(), // id -> [yaw, pitch]: sunucunun yayınladığı son bakışlar
+  // Yeniden bağlanma: oturum anahtarı sekmede saklanır (sayfa yenilense de aynı koltuğa dönülür)
+  token: null, resuming: false, fresh: null, retries: 0, retryTimer: 0, lostAt: 0,
+  wakeLock: null, // oyun sırasında ekran kararmasın
 };
 // fov: dikey görüş açısı (°); min/max: yakınlaştırma sınırları (bkz. updateFovLimits)
 const view = { yaw: 0, pitch: 0, fwd: 0, fov: 70, fovTarget: 70, min: 16, max: 70 };
@@ -112,7 +119,7 @@ function renderGender() {
 }
 
 /** Odaya gir (hızlı oyun / oda kur / koda katıl). Cinsiyet seçilmediyse önce onu ister. */
-function joinRoom(extra) {
+function joinRoom(extra, type = 'join') {
   if (!S.gender) {
     toast(t('toast.pickGender'), 'bad');
     el.gender.classList.remove('need');
@@ -120,7 +127,7 @@ function joinRoom(extra) {
     el.gender.classList.add('need');
     return;
   }
-  send({ t: 'join', name: playerName(), gender: S.gender, ...extra });
+  send({ t: type, name: playerName(), gender: S.gender, ...extra });
 }
 
 /** Süre: 300 → "5 dk", 90 → "1 dk 30 sn", 45 → "45 sn" (dile göre). */
@@ -160,14 +167,28 @@ function setConnButtons(on) {
   for (const b of [el.btnQuick, el.btnCreate, el.btnJoin]) b.disabled = !on;
 }
 
+// Bağlantı koparsa: odadaysan ekranda "yeniden bağlanılıyor" görünür ve oyun ekranı yerinde kalır; tarayıcı
+// artan aralıklarla yeniden bağlanır ve oturum anahtarıyla aynı koltuğa döner (sunucu yeri RECONNECT_MS tutar).
+const RETRY_MS = [400, 800, 1500, 2500, 4000];
+const RECONNECT_MS = 45000; // sunucudaki ROOMS.reconnectGraceSec ile aynı
+
+function setConnState(key) {
+  el.connState.dataset.i18n = key;
+  el.connState.textContent = t(key);
+}
+
 function connect() {
+  clearTimeout(S.retryTimer);
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   S.ws = ws;
   ws.onopen = () => {
-    el.connState.dataset.i18n = 'conn.ok';
-    el.connState.textContent = t('conn.ok');
+    S.retries = 0;
+    setConnState('conn.ok');
     setConnButtons(true);
+    // Bir odadaydık (ya da sayfa yenilendi): oturumla geri dönmeyi dene; cevap "resumed" ile gelir
+    S.resuming = !!S.token;
+    if (S.resuming) send({ t: 'resume', token: S.token });
   };
   ws.onmessage = (e) => {
     let m;
@@ -175,21 +196,92 @@ function connect() {
     handle(m);
   };
   ws.onclose = () => {
+    if (S.ws !== ws) return;
     setConnButtons(false);
-    if (S.game || S.code) toast(t('toast.disconnected'), 'bad');
-    resetToHome();
+    const inRoom = !!(S.game || S.code);
+    if (!S.lostAt) S.lostAt = performance.now();
+    // Odadaysan yer tutulduğu sürece dene; değilsen arka planda sessizce dene
+    if (inRoom && performance.now() - S.lostAt > RECONNECT_MS) {
+      toast(t('toast.disconnected'), 'bad');
+      resetToHome();
+      S.token = null;
+      saveToken();
+    }
+    document.body.classList.toggle('reconnecting', !!(S.game || S.code));
     S.publicRooms = [];
     renderRooms();
-    el.connState.dataset.i18n = 'conn.none';
-    el.connState.textContent = t('conn.none');
+    setConnState('conn.retry');
+    S.retryTimer = setTimeout(connect, RETRY_MS[Math.min(S.retries++, RETRY_MS.length - 1)]);
   };
 }
 
+function saveToken() {
+  try {
+    if (S.token) sessionStorage.setItem('wk-session', S.token); else sessionStorage.removeItem('wk-session');
+  } catch { /* yoksay */ }
+}
+
+/** Sunucu yeni bağlantıyı karşıladı: oturumla geri dönmeyi denemiyorsak yeni kimlik bizimdir. */
+function onWelcome(m) {
+  if (S.resuming) { S.fresh = { id: m.id, token: m.token }; return; }
+  S.id = m.id;
+  S.token = m.token;
+  saveToken();
+}
+
+/** Oturumla geri dönme sonucu. Başarılıysa sunucu ardından lobi / oyun durumunu gönderir. */
+function onResumed(m) {
+  const wasLost = !!S.lostAt;
+  S.resuming = false;
+  S.lostAt = 0;
+  document.body.classList.remove('reconnecting');
+  if (m.ok) {
+    S.id = m.id;
+    if (wasLost) toast(t('toast.resumed'));
+    return;
+  }
+  if (S.fresh) { S.id = S.fresh.id; S.token = S.fresh.token; S.fresh = null; }
+  saveToken();
+  if (S.game || S.code) { toast(t('toast.resumeFail'), 'bad'); resetToHome(); }
+}
+
+/** Biri koptu / geri döndü (oyun sırasında). */
+function onPresence(m) {
+  const g = S.game;
+  if (!g || m.id === g.you) return;
+  addFeed(t(m.online ? 'feed.online' : 'feed.offline', { name: nameOf(m.id) }), m.online ? 'good' : 'bad');
+}
+
+// Oyun sırasında ekran kararmasın (telefon kilitlenirse bağlantı kopar). Yalnızca https'te çalışır.
+async function keepAwake(on) {
+  try {
+    if (on && !S.wakeLock && navigator.wakeLock && document.visibilityState === 'visible') {
+      S.wakeLock = await navigator.wakeLock.request('screen');
+      S.wakeLock.addEventListener('release', () => { S.wakeLock = null; });
+    } else if (!on && S.wakeLock) {
+      const l = S.wakeLock;
+      S.wakeLock = null;
+      await l.release();
+    }
+  } catch { S.wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => {
+  // Sekmeye dönülünce kilit yeniden alınır (tarayıcı gizlenince bırakır); bağlantı koptuysa hemen dene
+  if (document.visibilityState !== 'visible') return;
+  if (S.game && !S.game.over) keepAwake(true);
+  if (S.ws && S.ws.readyState === 3) connect();
+});
+
 function handle(m) {
   switch (m.t) {
-    case 'welcome': S.id = m.id; break;
+    case 'welcome': onWelcome(m); break;
+    case 'resumed': onResumed(m); break;
+    case 'presence': onPresence(m); break;
     case 'lobby': onLobby(m); break;
-    case 'err': toast(m.code ? t(`err.${m.code}`) : m.msg, 'bad'); break;
+    case 'err':
+      toast(m.code ? t(`err.${m.code}`) : m.msg, 'bad');
+      if (m.code === 'tooManyRooms') setTab('join'); // ağındaki odaya katılsın / istek göndersin
+      break;
     case 'start': onStart(m); break;
     case 'phase': onPhase(m); break;
     case 'countdown': onCountdown(m); break;
@@ -209,6 +301,16 @@ function handle(m) {
     case 'paused': onPaused(m); break;
     case 'left': resetToHome(); break;
     case 'rooms': onRooms(m); break;
+    case 'joinPending':
+      S.pendingRef = m.ref;
+      renderNetRooms();
+      toast(t('toast.reqSent'));
+      break;
+    case 'joinDenied':
+      S.pendingRef = null;
+      renderNetRooms();
+      toast(t('toast.reqDenied'), 'bad');
+      break;
     case 'kicked': toast(t('toast.kicked'), 'bad'); resetToHome(); break;
     case 'closed': toast(t('toast.closed'), 'bad'); resetToHome(); break;
     case 'roomWarn': toast(t('toast.roomWarn', { left: fmtLeft(m.left) })); break;
@@ -231,10 +333,95 @@ function fmtLeft(sec) {
 function onRooms(m) {
   const now = performance.now();
   S.publicRooms = (m.rooms || []).map((r) => ({ ...r, endAt: now + r.expiresIn * 1000 }));
+  S.netRooms = (m.network || []).map((r) => ({ ...r, endAt: now + r.expiresIn * 1000 }));
+  if (S.pendingRef && !S.netRooms.some((r) => r.ref === S.pendingRef)) S.pendingRef = null;
   renderRooms();
 }
 
+/**
+ * Ağındaki odalar (aynı ev / Wi-Fi): herkese açıksa doğrudan "Katıl", özelse "İstek gönder" (kurucu onaylar).
+ * Aynı ağdan ikinci oda kurulamadığı için evdekiler buradan var olan odaya girer.
+ */
+function renderNetRooms() {
+  const list = S.netRooms;
+  const online = S.ws?.readyState === 1;
+  el.netList.classList.toggle('hidden', !list.length);
+  el.netRooms.replaceChildren(...list.map((r) => {
+    const li = document.createElement('li');
+    const info = document.createElement('div');
+    info.className = 'ri';
+    const name = document.createElement('b');
+    name.textContent = t('list.room', { host: r.host }) + (r.private ? ` · ${t('net.private')}` : '');
+    const sub = document.createElement('small');
+    const status = document.createElement('span');
+    status.className = r.status === 'game' ? 'ingame' : '';
+    status.textContent = t(r.status === 'game' ? 'list.game' : 'list.lobby');
+    sub.append(`${r.players}/${r.max} · `, status);
+    info.append(name, sub);
+    const full = r.players >= r.max;
+    const pending = S.pendingRef === r.ref;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = r.private && !pending ? 'primary' : '';
+    btn.textContent = t(r.status === 'game' ? 'list.game' : full ? 'list.full'
+      : pending ? 'net.pending' : r.private ? 'net.request' : 'home.join');
+    btn.disabled = !online || r.status === 'game' || full || pending;
+    btn.onclick = () => joinRoom({ ref: r.ref }, 'joinReq');
+    li.append(info, btn);
+    return li;
+  }));
+}
+
+/** Kurucu: aynı ağdan gelen katılma istekleri (lobi mesajında gelir). */
+function renderRequests(reqs, isHost) {
+  const show = isHost && reqs.length > 0;
+  el.reqBox.classList.toggle('hidden', !show);
+  if (!show) return el.reqList.replaceChildren();
+  el.reqList.replaceChildren(...reqs.map((r) => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = r.name;
+    const yes = document.createElement('button');
+    yes.type = 'button';
+    yes.className = 'primary';
+    yes.textContent = t('lobby.accept');
+    yes.onclick = () => { yes.disabled = no.disabled = true; send({ t: 'joinReply', id: r.id, ok: true }); };
+    const no = document.createElement('button');
+    no.type = 'button';
+    no.className = 'ghost';
+    no.textContent = t('lobby.deny');
+    no.onclick = () => { yes.disabled = no.disabled = true; send({ t: 'joinReply', id: r.id, ok: false }); };
+    li.append(name, yes, no);
+    return li;
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Ana ekran sekmeleri: Hızlı oyun / Oda kur / Odaya gir (son seçilen hatırlanır; davet linkiyle "Odaya gir")
+// ---------------------------------------------------------------------------
+const TABS = ['quick', 'create', 'join'];
+let homeTab = 'quick';
+
+function setTab(tab, remember = true) {
+  if (!TABS.includes(tab)) return;
+  homeTab = tab;
+  for (const b of el.homeTabs.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  for (const p of document.querySelectorAll('#home [data-panel]')) p.classList.toggle('on', p.dataset.panel === tab);
+  if (remember) { try { localStorage.setItem('wk-tab', tab); } catch { /* yoksay */ } }
+}
+
+/** "Odaya gir" rozeti: katılınabilir oda sayısı (ağındaki + açık, lobide olanlar). Ağında oda varsa "Oda kur"da uyarı. */
+function renderTabHints() {
+  const open = (r) => r.status !== 'game' && r.players < r.max;
+  const n = S.netRooms.filter(open).length + S.publicRooms.filter(open).length;
+  el.joinBadge.textContent = n > 9 ? '9+' : String(n);
+  el.joinBadge.classList.toggle('hidden', n === 0);
+  el.netNote.classList.toggle('hidden', !S.netRooms.length);
+}
+
 function renderRooms() {
+  renderNetRooms();
+  renderTabHints();
   const list = S.publicRooms;
   const online = S.ws?.readyState === 1;
   el.rlCount.textContent = list.length ? t('list.count', { n: list.length }) : '';
@@ -339,6 +526,8 @@ function onLobby(m) {
   el.roomCode.textContent = m.code;
   renderVisibility();
   tickRoomTimers();
+  S.pendingRef = null;
+  renderRequests(m.requests || [], isHost && !S.solo);
   el.plist.innerHTML = '';
   for (const p of m.players) {
     const li = document.createElement('li');
@@ -349,8 +538,8 @@ function onLobby(m) {
     right.className = 'pr';
     const tag = document.createElement('span');
     const host = p.id === m.hostId;
-    tag.className = 'tagc' + (host ? ' host' : p.ready ? ' ready' : ' wait');
-    tag.textContent = host ? t('lobby.host') : t(p.ready ? 'lobby.isReady' : 'lobby.notReady');
+    tag.className = 'tagc' + (p.offline ? ' offline' : host ? ' host' : p.ready ? ' ready' : ' wait');
+    tag.textContent = p.offline ? t('lobby.offline') : host ? t('lobby.host') : t(p.ready ? 'lobby.isReady' : 'lobby.notReady');
     right.append(tag);
     if (isHost && !host) right.append(kickButton(p.id));
     li.append(left, right);
@@ -499,9 +688,54 @@ function onStart(m) {
   el.revealDesc.textContent = roleDescription(m.role, m.signal, m.lives);
   el.revealCard.classList.remove('hidden');
   showScreen('hud');
+  if (m.resume) applyResume(g, m.resume);
   renderStatus();
   renderRoleBadge();
   updateHint();
+  keepAwake(true);
+}
+
+/** Geri bağlanınca oyunun o anki durumu: ölüler, çıkanlar, sayaçlar, açıklanmış roller, savunmasızlık. */
+function applyResume(g, r) {
+  const now = performance.now();
+  if (r.phase === 'reveal') {
+    g.revealUntil = now + r.revealLeft * 1000;
+  } else {
+    g.playing = true;
+    el.revealCard.classList.add('hidden');
+  }
+  g.deadIds = r.dead;
+  g.leftIds = r.left;
+  for (const id of [...r.dead, ...r.left]) g.alive.delete(id);
+  g.citizensLeft = r.citizensLeft;
+  g.citizensTotal = r.citizensTotal;
+  g.killersLeft = r.killersLeft;
+  if (r.cooldownLeft > 0) g.cooldownUntil = now + r.cooldownLeft * 1000;
+  if (r.noticedLeft > 0) {
+    g.noticed = { until: now + r.noticedLeft * 1000, total: r.noticeTotal * 1000 };
+    el.noticed.classList.add('on');
+  }
+  if (r.countdown && r.phase !== 'over') {
+    g.endAt = now + Math.max(0, r.timeLeft) * 1000;
+    el.timer.classList.remove('hidden');
+  }
+  g.vuln = new Set(r.vuln);
+  g.resumeRoles = r.roles;
+  if (!g.alive.has(g.you)) {
+    g.dead = true;
+    document.body.classList.add('spectator');
+  }
+  setSelfVuln(r.selfVuln);
+  syncWorldState();
+}
+
+/** 3B sahneye ölüleri, çıkanları ve bilinen rolleri yansıtır (sahne sonradan yüklenirse yeniden çağrılır). */
+function syncWorldState() {
+  const g = S.game;
+  if (!g || !S.world) return;
+  for (const id of g.deadIds || []) S.world.kill(id);
+  for (const id of g.leftIds || []) S.world.markLeft(id, t('tag.left'));
+  if (g.resumeRoles) S.world.showRoles(g.resumeRoles);
 }
 
 function onPhase(m) {
@@ -653,6 +887,7 @@ function onOver(m) {
   g.cardUntil = 0;
   g.endAt = 0;
   setSelfVuln(false);
+  keepAwake(false);
   el.timer.classList.add('hidden');
   el.noticed.classList.remove('on');
   el.revealCard.classList.add('hidden');
@@ -835,6 +1070,8 @@ function resetToHome() {
   if (joy.active) joyRelease();
   el.joy.classList.remove('on');
   S.game = null; S.code = null; S.hostId = null; S.roomEndAt = 0; S.players = [];
+  keepAwake(false);
+  document.body.classList.remove('reconnecting');
   el.revealCard.classList.add('hidden'); // rol kartı açıkken bağlantı koparsa ana menüyü kapatmasın
   document.body.classList.remove('spectator', 'vuln');
   exitLock();
@@ -1454,6 +1691,19 @@ function frame(now) {
 // Düğmeler
 // ---------------------------------------------------------------------------
 el.btnQuick.onclick = () => joinRoom({ quick: true });
+el.homeTabs.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-tab]');
+  if (b) setTab(b.dataset.tab);
+});
+for (const b of document.querySelectorAll('#home [data-goto]')) b.addEventListener('click', () => setTab(b.dataset.goto));
+// İsimde Enter: açık sekmenin ana düğmesi (Odaya gir'de kod yazılıysa Katıl)
+el.name.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (homeTab === 'quick') el.btnQuick.click();
+  else if (homeTab === 'create') el.btnCreate.click();
+  else if (el.joinCode.value.trim()) el.btnJoin.click();
+  else el.joinCode.focus();
+});
 el.btnCreate.onclick = () => joinRoom({ create: true, public: S.roomType === 'public' });
 el.roomType.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-v]');
@@ -1529,7 +1779,7 @@ function applyLang(l) {
 /** Oyunun eski adıyla (hpv-*) kaydedilmiş seçimleri yeni anahtarlara (wk-*) bir kez taşır. */
 function migrateStorage() {
   try {
-    for (const k of ['name', 'gender', 'quality', 'lang', 'roomType']) {
+    for (const k of ['name', 'gender', 'quality', 'lang', 'roomType', 'tab']) {
       const old = localStorage.getItem(`hpv-${k}`);
       if (old !== null && localStorage.getItem(`wk-${k}`) === null) localStorage.setItem(`wk-${k}`, old);
       localStorage.removeItem(`hpv-${k}`);
@@ -1539,6 +1789,7 @@ function migrateStorage() {
 
 (async function init() {
   migrateStorage();
+  try { S.token = sessionStorage.getItem('wk-session'); } catch { /* yoksay */ }
   try { el.name.value = localStorage.getItem('wk-name') || ''; } catch { /* yoksay */ }
   try {
     const g = localStorage.getItem('wk-gender');
@@ -1549,6 +1800,9 @@ function migrateStorage() {
   renderSeg(el.roomType, S.roomType);
   const room = new URLSearchParams(location.search).get('room');
   if (room) el.joinCode.value = room.toUpperCase().slice(0, 5);
+  let savedTab = null;
+  try { savedTab = localStorage.getItem('wk-tab'); } catch { /* yoksay */ }
+  setTab(room ? 'join' : savedTab || 'quick', !room);
 
   el.lang.replaceChildren(...Object.entries(LANGS).map(([k, name]) => new Option(name, k)));
   el.lang.addEventListener('change', () => applyLang(el.lang.value));
@@ -1576,7 +1830,7 @@ function migrateStorage() {
     const preset = quality === 'auto' ? (touchDevice ? 'medium' : 'high') : quality;
     S.world = new World(T, el.canvas, { quality: preset, auto: quality === 'auto' });
     S.world.setRoleLabels({ killer: t('role.killer'), police: t('role.police') });
-    if (S.game) { S.world.loadSeats(S.game.view.seats, S.game.you, S.game.view.table); S.world.setDemo(false); showTeam(); } // 3B motor geç yüklendiyse
+    if (S.game) { S.world.loadSeats(S.game.view.seats, S.game.you, S.game.view.table); S.world.setDemo(false); showTeam(); syncWorldState(); } // 3B motor geç yüklendiyse
   } catch (err) {
     console.error(err);
     el.fatal.classList.remove('hidden');

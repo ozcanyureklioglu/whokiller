@@ -49,6 +49,15 @@ export const ROOMS = {
   maxRooms: 50,        // sunucuda aynı anda en fazla bu kadar oda (hızlı oyunlar dahil)
   listMax: 50,         // ana ekrandaki açık odalar listesinde en fazla bu kadar oda
   listThrottleMs: 300, // açık odalar listesi en fazla bu sıklıkla yayınlanır
+  // Bağlantı: kopan oyuncunun koltuğu bu kadar tutulur; bu sürede yeniden bağlanırsa kaldığı yerden devam eder
+  reconnectGraceSec: 45,
+  pingSec: 10,         // sunucu her bu kadar saniyede ping atar...
+  deadAfterSec: 25,    // ...bu kadar saniye hiç ses gelmeyen bağlantı kopmuş sayılır
+  // Kötüye kullanıma karşı (ücretsiz sunucu). Aynı evden oynayanlar aynı IP'yi paylaşır: bağlantı sınırı cömert,
+  // oda kurma sıkı (ağdakiler var olan odayı görür, özelse kurucudan onay ister).
+  maxConnPerIp: 12,    // aynı IP'den en fazla bu kadar açık bağlantı (aynı evden 10 kişilik masa + yedek)
+  maxRoomsPerIp: 1,    // aynı IP'nin kurduğu en fazla bu kadar oda; diğerleri ağdaki odaya katılır / istek gönderir
+  maxSoloPerIp: 2,     // aynı IP'den aynı anda en fazla bu kadar hızlı oyun (botlara karşı)
 };
 
 /** Her bu kadar oyuncuya en fazla 1 katil ve 1 polis düşer (4–7 kişi: 1+1, 8–10 kişi: en fazla 2+2). */

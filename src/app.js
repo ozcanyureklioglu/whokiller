@@ -51,6 +51,16 @@ function resolveRequest(pathname) {
   return file;
 }
 
+/**
+ * İstemcinin IP'si (IP başına sınırlar için). Render gibi bir proxy arkasında gerçek adres X-Forwarded-For'un
+ * ilk öğesidir; proxy yokken bu başlık sahte olabilir, o yüzden yalnızca TRUST_PROXY / RENDER varken kullanılır.
+ */
+const TRUST_PROXY = !!(process.env.TRUST_PROXY || process.env.RENDER);
+function clientIp(req) {
+  const fwd = TRUST_PROXY ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '';
+  return fwd || req.socket.remoteAddress || '?';
+}
+
 export function startServer({ port = 3000, host = '0.0.0.0', rooms: roomOpts } = {}) {
   const rooms = new Rooms(roomOpts);
   const server = http.createServer((req, res) => {
@@ -75,7 +85,7 @@ export function startServer({ port = 3000, host = '0.0.0.0', rooms: roomOpts } =
     }
     sendFile(res, file);
   });
-  attachWebSocket(server, (conn) => rooms.handleConnection(conn));
+  attachWebSocket(server, (conn, req) => rooms.handleConnection(conn, clientIp(req)));
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);

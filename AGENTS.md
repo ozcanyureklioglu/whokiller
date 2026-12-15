@@ -40,7 +40,7 @@ src/game.js          SAF oyun mantığı (ağ/zamanlayıcı yok; update(dt) ile 
 src/bots.js          bot beyni (yalnızca bakış üzerinden oynar; rolleri bilmez, tahmin eder)
 src/config.js        tüm kural sayıları (DEFAULTS), zorluklar (DIFFICULTY), oda ayarları (ROOMS)
 src/util.js          açı matematiği, tohumlu rastgelelik, bot isimleri/cinsiyetleri, isim temizleme
-public/index.html    arayüz iskeleti (ana ekran, lobi, HUD, rol kartı, menü, oyun sonu, nasıl oynanır)
+public/index.html    arayüz iskeleti (ana ekran: sekmeler quick/create/join, lobi, HUD, rol kartı, menü, oyun sonu, nasıl oynanır)
 public/main.js       istemci: ağ, arayüz, girdi (fare/dokunmatik/joystick/klavye), oyun döngüsü
 public/scene.js      Three.js sahnesi, karakterler (cinsiyete göre saç/makyaj), işaret animasyonları, efektler
 public/layout.js     ekrandaki yuvarlak masa düzeni + sunucu düzeniyle bakış eşlemesi (GazeMap)
@@ -104,17 +104,31 @@ gerekeni gönderir (rol, işaret, savunmasızlık gizli bilgilerdir).
 - Kurucu oyuncu çıkarabilir (`kick`): lobide ve oyunda. Kurucu çıkarsa kuruculuk sıradakine geçer.
 - Oda ömrü `ROOMS.lifetimeMin` (60 dk), `warnMin` (5 dk) kala uyarı; oyun sürüyorsa oyun bitip
   `overGraceSec` sonra kapanır. Sunucuda en fazla `maxRooms` (50) oda. Boş oda hemen silinir.
+- **Yeniden bağlanma**: `welcome` bir oturum anahtarı (`token`) verir; istemci onu `sessionStorage`'da tutar ve
+  her bağlantıda `resume` gönderir. Odadaki oyuncunun bağlantısı koparsa (`goOffline`) koltuğu
+  `reconnectGraceSec` (45 sn) tutulur (`client.offline`, bağlantı yerine `OFFLINE` taklidi), süre dolunca
+  odadan çıkar. Geri dönen aynı `client` nesnesine bağlanır (`bind`); eski bağlantı hâlâ açıksa kapatılır ve
+  kapanışı yok sayılır. Lobideyse lobi, oyundaysa `Game.resumePayload` (start + `resume` durumu) gönderilir.
+  Kopan oyuncu "Hazırım" beklemesini bloke etmez; tek kişilik oyun kopunca duraklar.
+- Kopma tespiti: `pingSec` (10 sn) ping, `deadAfterSec` (25 sn) sessizlik. IP başına `maxConnPerIp` (4)
+  bağlantı, `maxRoomsPerIp` (1) oda; IP, `TRUST_PROXY`/`RENDER` varken X-Forwarded-For'dan (src/app.js).
+- **Aynı ağ (IP)**: `maxConnPerIp` (12) bağlantı, `maxRoomsPerIp` (1) oda, `maxSoloPerIp` (2) hızlı oyun (ayrı sayılır).
+  `rooms` mesajındaki `network`: istemcinin IP'sinden kurulmuş odalar (`networkList`; özelse `code` YOK, yalnızca
+  `ref` = `room.netRef`). `joinReq` {ref}: aynı IP'den, herkese açıksa doğrudan girer, özelse `room.requests`'e
+  eklenir (lobi mesajında `requests`), kurucu `joinReply` {id, ok} ile cevaplar; istek sahibine `joinPending` /
+  `joinDenied`. Oyun başlayınca / oda kapanınca istekler reddedilir; isteyen ayrılırsa düşer.
 - Açık oda listesi değişince `listThrottleMs` gecikmeyle odada olmayan herkese yayınlanır.
 
 ## 6. Ağ protokolü (JSON, WebSocket `/ws`)
 
-İstemci → sunucu: `join` {name, gender, create|quick|room, public}, `list`, `leave`, `settings`, `start`,
+İstemci → sunucu: `resume` {token}, `joinReq` {ref, name, gender}, `joinReply` {id, ok}, `join` {name, gender, create|quick|room, public}, `list`, `leave`, `settings`, `start`,
 `ready` {on}, `again`, `pause` {on}, `kick` {id}, `gaze` {y, p}, `wink` {target}, `accuse` {target}, `die`.
 
 Sunucu → istemci: `welcome`, `rooms`, `lobby`, `err` {msg, code}, `start` (yalnızca kendi rolü + koltuklar),
 `phase`, `countdown`, `g` (bakışlar), `signal` (yalnızca görenlere), `ack`, `noticed`, `died` {reason},
 `roles`, `accused`, `over`, `quit` {reason: left|kicked}, `role` (rol devri), `mate`, `host`, `paused`,
-`left`, `kicked`, `closed`, `roomWarn`, `roomExpiring`, `vuln` {id, on}.
+`left`, `kicked`, `closed`, `roomWarn`, `roomExpiring`, `vuln` {id, on}, `resumed` {ok, id}, `presence` {id, online}, `joinPending`, `joinDenied`.
+`welcome` {id, token}; lobi oyuncularında `offline`; geri dönen için `start.resume` (bkz. `resumePayload`).
 
 Gizlilik kuralları: `start.seats` rol/bot bilgisi içermez; `signal` ve `vuln` yalnızca hak edenlere gider.
 Yeni bir mesajı herkese yayınlamadan önce hile/sızıntı açısından düşün.

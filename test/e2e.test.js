@@ -5,7 +5,11 @@ import { startServer } from '../src/app.js';
 
 let srv;
 test.before(async () => {
-  srv = await startServer({ port: 0, host: '127.0.0.1', rooms: { overrides: { revealSeconds: 0.3 } } });
+  // Testlerin bütün bağlantıları aynı IP'den (127.0.0.1): IP sınırları gevşek; kopan oyuncunun yeri kısa tutulur
+  srv = await startServer({
+    port: 0, host: '127.0.0.1',
+    rooms: { overrides: { revealSeconds: 0.3 }, roomCfg: { maxConnPerIp: 1000, maxRoomsPerIp: 1000, maxSoloPerIp: 1000, reconnectGraceSec: 0.4 } },
+  });
 });
 test.after(async () => {
   await srv.close();
@@ -448,7 +452,7 @@ test('oda süresi: kapanmadan önce uyarı, süre dolunca kapanır; oyun sürüy
     port: 0, host: '127.0.0.1',
     rooms: {
       overrides: { revealSeconds: 0.2, killerTimeLimit: 1.5, countdownSeconds: 0.5 },
-      roomCfg: { lifetimeMin: 0.8 / 60, warnMin: 0.4 / 60, overGraceSec: 0.3, maxRooms: 2, listThrottleMs: 50 },
+      roomCfg: { lifetimeMin: 0.8 / 60, warnMin: 0.4 / 60, overGraceSec: 0.3, maxRooms: 2, listThrottleMs: 50, maxConnPerIp: 1000, maxRoomsPerIp: 1000, maxSoloPerIp: 1000 },
     },
   });
   try {
@@ -492,5 +496,193 @@ test('oda süresi: kapanmadan önce uyarı, süre dolunca kapanır; oyun sürüy
     for (const x of [c, d, e1, e2, e3]) x.close();
   } finally {
     await s2.close();
+  }
+});
+
+test('yeniden bağlanma (lobi): kopan oyuncu "bağlantı koptu" görünür, hazır beklenmez; oturumla aynı koltuğa döner', async () => {
+  const h = await connect();
+  await h.wait('welcome');
+  h.send({ t: 'join', name: 'Kurucu', create: true });
+  const lobby = await h.wait('lobby');
+  const a = await connect();
+  const wa = await a.wait('welcome');
+  assert.ok(wa.token, 'oturum anahtarı gelmeli');
+  a.send({ t: 'join', name: 'Kopan', room: lobby.code });
+  await h.wait('lobby', (m) => m.players.length === 2);
+  a.ws.close();
+  const off = await h.wait('lobby', (m) => m.players.some((p) => p.name === 'Kopan' && p.offline));
+  assert.equal(off.players.length, 2, 'yeri tutulur');
+  h.send({ t: 'start' });
+  await h.wait('start'); // kopan oyuncu "Hazırım" demediği halde beklenmez
+  h.close();
+  a.close();
+  await sleep(100);
+});
+
+test('yeniden bağlanma (oyun): oyunun o anki durumu gelir; süresi dolmuş / geçersiz oturum reddedilir', async () => {
+  const c = await connect();
+  const w = await c.wait('welcome');
+  c.send({ t: 'join', name: 'Tek', quick: true });
+  await c.wait('lobby');
+  c.send({ t: 'settings', total: 4 });
+  c.send({ t: 'start' });
+  const start = await c.wait('start');
+  await c.wait('phase', (m) => m.phase === 'playing');
+  c.ws.close();
+  await sleep(100);
+  const c2 = await connect();
+  await c2.wait('welcome');
+  c2.send({ t: 'resume', token: w.token });
+  const r = await c2.wait('resumed');
+  assert.deepEqual(r, { t: 'resumed', ok: true, id: start.you });
+  await c2.wait('lobby');
+  const back = await c2.wait('start');
+  assert.equal(back.you, start.you);
+  assert.equal(back.role, start.role);
+  assert.equal(back.resume.phase, 'playing');
+  assert.ok(back.resume.timeLeft > 0 && Array.isArray(back.resume.dead));
+  const g = await c2.wait('g'); // oyun sürüyor (tek kişilik oyun kopunca durmuştu, geri dönünce devam)
+  assert.ok(g.g.length >= 3);
+  // Geçersiz anahtar
+  const c3 = await connect();
+  await c3.wait('welcome');
+  c3.send({ t: 'resume', token: 'yok-boyle-bir-anahtar' });
+  assert.equal((await c3.wait('resumed')).ok, false);
+  for (const x of [c2, c3]) x.close();
+  await sleep(100);
+});
+
+test('yeniden bağlanma: eski bağlantı hâlâ açıkken yenisi yerine geçer; süre dolunca kopan oyuncu odadan çıkar', async () => {
+  const h = await connect();
+  await h.wait('welcome');
+  h.send({ t: 'join', name: 'Kurucu', create: true });
+  const lobby = await h.wait('lobby');
+  const a = await connect();
+  const wa = await a.wait('welcome');
+  a.send({ t: 'join', name: 'Ağ', room: lobby.code });
+  await h.wait('lobby', (m) => m.players.length === 2);
+  // Telefon Wi-Fi'dan mobil veriye geçti: sunucu eskisinin koptuğunu henüz bilmiyor
+  const a2 = await connect();
+  await a2.wait('welcome');
+  a2.send({ t: 'resume', token: wa.token });
+  assert.equal((await a2.wait('resumed')).ok, true);
+  await a2.wait('lobby');
+  await new Promise((res) => { if (a.ws.readyState === 3) res(); else a.ws.addEventListener('close', res); });
+  await sleep(200);
+  assert.equal(h.msgs.filter((m) => m.t === 'lobby').at(-1).players.length, 2, 'eski bağlantının kapanması oyuncuyu düşürmez');
+  // Bu kez gerçekten kopar ve dönmez: bekleme süresi (testte 0,4 sn) sonunda odadan çıkar
+  a2.ws.close();
+  await sleep(200);
+  assert.ok(lastOf(h, 'lobby').players.some((p) => p.name === 'Ağ' && p.offline), 'önce yeri tutulur');
+  await sleep(500);
+  assert.equal(lastOf(h, 'lobby').players.length, 1, 'bekleme süresi dolunca odadan çıkar');
+  const late = await connect();
+  await late.wait('welcome');
+  late.send({ t: 'resume', token: wa.token });
+  assert.equal((await late.wait('resumed')).ok, false, 'süresi dolan oturum geri dönemez');
+  for (const x of [h, late]) x.close();
+  await sleep(100);
+});
+
+test('IP sınırları: aynı adresten çok fazla bağlantı ve oda kurulamaz; ölü bağlantı kısa sürede fark edilir', async () => {
+  const s3 = await startServer({
+    port: 0, host: '127.0.0.1',
+    rooms: { roomCfg: { maxConnPerIp: 3, maxRoomsPerIp: 1, maxSoloPerIp: 1, pingSec: 0.1, deadAfterSec: 0.3, reconnectGraceSec: 30 } },
+  });
+  try {
+    const cs = [];
+    for (let i = 0; i < 3; i++) { const x = await connect(s3.port); await x.wait('welcome'); cs.push(x); }
+    const extra = await connect(s3.port);
+    assert.equal((await extra.wait('err')).code, 'tooManyConn');
+    cs[0].send({ t: 'join', name: 'A', create: true });
+    await cs[0].wait('lobby');
+    cs[1].send({ t: 'join', name: 'B', create: true });
+    assert.equal((await cs[1].wait('err')).code, 'tooManyRooms', 'aynı ağdan ikinci oda kurulamaz');
+    // Hızlı oyun ayrı sayılır: ağda oda açıkken de oynanabilir (sınırı ayrı: burada 1)
+    cs[1].send({ t: 'join', name: 'B', quick: true });
+    await cs[1].wait('lobby');
+    cs[2].send({ t: 'join', name: 'C', quick: true });
+    assert.equal((await cs[2].wait('err')).code, 'tooManySolo');
+    // Ölü bağlantı: istemci ping'e cevap veremiyormuş gibi (sunucu tarafında son görülme eskitilir)
+    const client = [...s3.rooms.clients].find((c) => c.room);
+    client.conn.lastSeen = Date.now() - 10000;
+    await cs[0].wait('close', () => true, 2000).catch(() => {});
+    await sleep(300);
+    assert.equal(client.offline, true, 'kopmuş sayılmalı, koltuğu tutulmalı');
+    assert.equal(client.room.members.size, 1);
+    for (const x of [...cs, extra]) x.close();
+  } finally {
+    await s3.close();
+  }
+});
+
+test('ağındaki odalar: aynı ağdan oda kuramayan, var olan odayı görür; özel odaya istekle, kurucu onayıyla girer', async () => {
+  const s4 = await startServer({
+    port: 0, host: '127.0.0.1',
+    rooms: { roomCfg: { maxRoomsPerIp: 1, maxConnPerIp: 50, listThrottleMs: 30 } },
+  });
+  try {
+    const host = await connect(s4.port);
+    await host.wait('welcome');
+    host.send({ t: 'join', name: 'Ev', create: true, public: false });
+    const lobby = await host.wait('lobby');
+    // Aynı evden ikinci kişi oda kuramaz; listesinde ağdaki özel oda görünür (kodu gizli)
+    const kid = await connect(s4.port);
+    await kid.wait('welcome');
+    kid.send({ t: 'join', name: 'Kardeş', create: true });
+    assert.equal((await kid.wait('err')).code, 'tooManyRooms');
+    const list = await kid.wait('rooms', (m) => m.network?.length === 1);
+    const net = list.network[0];
+    assert.equal(net.private, true);
+    assert.equal(net.host, 'Ev');
+    assert.ok(net.ref && !('code' in net), 'özel odanın kodu ağdakilere gösterilmez');
+    assert.ok(!list.rooms.some((r) => r.code === lobby.code), 'özel oda herkese açık listede yok');
+    // İstek → kurucunun lobisinde görünür → reddedilir
+    kid.send({ t: 'joinReq', ref: net.ref, name: 'Kardeş', gender: 'f' });
+    await kid.wait('joinPending');
+    const req = await host.wait('lobby', (m) => m.requests?.length === 1);
+    const reqId = req.requests[0].id;
+    assert.equal(req.requests[0].name, 'Kardeş');
+    host.send({ t: 'joinReply', id: reqId, ok: false });
+    await kid.wait('joinDenied');
+    await host.wait('lobby', (m) => m.requests?.length === 0);
+    // Yeniden istek → kabul → odaya girer
+    kid.send({ t: 'joinReq', ref: net.ref, name: 'Kardeş', gender: 'f' });
+    await host.wait('lobby', (m) => m.requests?.length === 1);
+    // Kurucu olmayan cevap veremez
+    const other = await connect(s4.port);
+    await other.wait('welcome');
+    other.send({ t: 'joinReq', ref: net.ref, name: 'Misafir' });
+    await host.wait('lobby', (m) => m.requests?.length === 2);
+    host.send({ t: 'joinReply', id: reqId, ok: true });
+    const inside = await kid.wait('lobby', (m) => m.code === lobby.code);
+    assert.ok(inside.players.some((p) => p.name === 'Kardeş' && p.gender === 'f'));
+    kid.send({ t: 'joinReply', id: req.requests[0].id, ok: true }); // kurucu değil: yok sayılır
+    // İstek gönderen ayrılırsa istek düşer
+    other.close();
+    await host.wait('lobby', (m) => m.requests?.length === 0 && m.players.length === 2);
+    // Başka ağdan biri (farklı IP) bu odayı göremez ve istek gönderemez
+    const far = await connect(s4.port);
+    await far.wait('welcome');
+    const farClient = [...s4.rooms.clients].find((c) => !c.room && c.name === 'Oyuncu');
+    farClient.ip = '203.0.113.9';
+    far.send({ t: 'join', name: 'Uzak', create: true });
+    await far.wait('lobby');
+    far.send({ t: 'leave' });
+    const farList = await far.wait('rooms', (m) => Array.isArray(m.network) && m.network.length === 0);
+    assert.equal(farList.network.length, 0);
+    far.send({ t: 'joinReq', ref: net.ref, name: 'Uzak' });
+    assert.equal((await far.wait('err')).code, 'noRoom');
+    // Herkese açık ağ odası: istek gerekmez, kodu da görünür
+    host.send({ t: 'settings', public: true });
+    const pub = await connect(s4.port);
+    await pub.wait('welcome');
+    const pl = await pub.wait('rooms', (m) => m.network?.length === 1 && !m.network[0].private);
+    assert.equal(pl.network[0].code, lobby.code);
+    pub.send({ t: 'joinReq', ref: pl.network[0].ref, name: 'Komşu' });
+    await pub.wait('lobby', (m) => m.code === lobby.code);
+    for (const x of [host, kid, far, pub]) x.close();
+  } finally {
+    await s4.close();
   }
 });
